@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { CasesMatrix, type MatrixCaseItem } from "./components/CasesMatrix";
-import { CreateRoomForm, type PrizeDraft } from "./components/CreateRoomForm";
+import {
+  CreateRoomForm,
+  type PrizeDraft,
+  type QueueMode,
+} from "./components/CreateRoomForm";
 import { FinishedResultsPanel } from "./components/FinishedResultsPanel";
 import {
   ParticipantsQueue,
@@ -21,6 +25,9 @@ interface RoomState {
   isMember: boolean;
   maxParticipants: number;
   totalCases: number;
+  closedCasesCount?: number;
+  queueMode?: QueueMode;
+  queueFirstX?: number | null;
   status: "lobby" | "active" | "finished";
   currentTurnIndex: number;
   currentPlayer: QueueParticipantItem | null;
@@ -133,6 +140,8 @@ export default function App() {
     inviteMessage: string;
     maxParticipants: number;
     totalCases: number;
+    queueMode: QueueMode;
+    queueFirstX: number | null;
     prizes: PrizeDraft[];
   }) => {
     setLoading(true);
@@ -145,6 +154,8 @@ export default function App() {
           invite_message: payload.inviteMessage,
           max_participants: payload.maxParticipants,
           total_cases: payload.totalCases,
+          queue_mode: payload.queueMode,
+          queue_first_x: payload.queueFirstX,
           prizes: payload.prizes,
         }),
       });
@@ -249,6 +260,30 @@ export default function App() {
     }
   };
 
+  const handleFinishRaffle = async () => {
+    if (!room || !room.isOrganizer || loading) {
+      return;
+    }
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(room.roomId)}/finish`, {
+        method: "POST",
+        headers: buildHeaders(),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось завершить розыгрыш");
+        return;
+      }
+      setRoom(data);
+    } catch {
+      setErrorText("Ошибка при завершении розыгрыша");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handlePickCase = async (caseNumber: number) => {
     if (!room || !room.canPick || loading) {
       return;
@@ -328,6 +363,17 @@ export default function App() {
                 Начать розыгрыш
               </button>
             )}
+
+            {room.isOrganizer && room.status === "active" && (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={loading}
+                onClick={() => void handleFinishRaffle()}
+              >
+                Завершить розыгрыш
+              </button>
+            )}
           </section>
 
           {room.status === "active" && room.currentPlayer && (
@@ -361,6 +407,8 @@ export default function App() {
             participants={room.participants}
             status={room.status}
             currentTurnIndex={room.currentTurnIndex}
+            queueMode={room.queueMode}
+            queueFirstX={room.queueFirstX}
             isOrganizer={room.isOrganizer}
             loading={loading}
             onMoveParticipant={handleMoveParticipant}

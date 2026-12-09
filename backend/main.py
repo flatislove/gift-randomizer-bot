@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from aiogram.types import Update
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -12,6 +13,7 @@ from backend.db import get_session, init_db
 from backend.rooms_service import (
     create_room_service,
     delete_room_service,
+    finish_room_service,
     get_room_service,
     join_room_service,
     pick_case_service,
@@ -32,6 +34,8 @@ class CreateRoomRequest(BaseModel):
     invite_message: str = Field(default="", max_length=1500)
     max_participants: int = Field(ge=1, le=100)
     total_cases: int = Field(ge=1, le=100)
+    queue_mode: Literal["random", "custom", "join_order", "first_x"] = "join_order"
+    queue_first_x: int | None = Field(default=None, ge=1, le=100)
     prizes: list[PrizeInput] = Field(default_factory=list)
 
 
@@ -108,6 +112,8 @@ async def create_room(
         max_participants=body.max_participants,
         total_cases=body.total_cases,
         prizes=cleaned_prizes,
+        queue_mode=body.queue_mode,
+        queue_first_x=body.queue_first_x,
     )
 
 
@@ -200,6 +206,20 @@ async def pick_case(
         raw_room_code=room_code,
         actor_telegram_id=tg_user["telegram_id"],
         case_number=body.case_number,
+    )
+
+
+@app.post("/api/rooms/{room_code}/finish")
+async def finish_room(
+    room_code: str,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    return await finish_room_service(
+        session=session,
+        raw_room_code=room_code,
+        actor_telegram_id=tg_user["telegram_id"],
     )
 
 

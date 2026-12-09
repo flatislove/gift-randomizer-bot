@@ -1,11 +1,10 @@
 import html
 import logging
-import zlib
 from typing import Any
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.methods import SendRichMessage, TelegramMethod
+from aiogram.methods import SendRichMessage
 from aiogram.types import (
     BotCommand,
     InlineKeyboardButton,
@@ -14,7 +13,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML, WELCOME_WIDGET_HTML
+from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML
 from backend.db import RoomCase, RoomParticipant
 from backend.security import build_room_invite_url
 
@@ -23,32 +22,27 @@ logger = logging.getLogger("gift_randomizer.telegram")
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
 
-MAX_WIDGET_RAW_BYTES = 32768
-MAX_WIDGET_COMPRESSED_BYTES = 4096
-
-
-class _SendWidgetMethod(TelegramMethod[Any]):
-    __returning__: Any = Any
-    __api_method__: str = "sendWidget"
-
-    chat_id: int | str
-    html: str
-    caption: str | None = None
-    reply_markup: dict[str, Any] | None = None
-
-
-def _is_valid_widget_html(widget_html: str) -> tuple[bool, str]:
-    if not widget_html or not widget_html.strip():
-        return False, "empty_html"
-    if "\x00" in widget_html:
-        return False, "contains_nul_byte"
-    raw_bytes = widget_html.encode("utf-8")
-    if len(raw_bytes) > MAX_WIDGET_RAW_BYTES:
-        return False, f"raw_too_large:{len(raw_bytes)}"
-    compressed_len = len(zlib.compress(raw_bytes, 9))
-    if compressed_len > MAX_WIDGET_COMPRESSED_BYTES:
-        return False, f"compressed_too_large:{compressed_len}"
-    return True, f"ok:raw={len(raw_bytes)},zlib9={compressed_len}"
+RULES_ACCORDION_HTML = (
+    "<h4>Правила работы бота</h4>"
+    "<details open>"
+    "<summary>1. Создание и настройки розыгрыша</summary>"
+    "<p>Ведущий задаёт число участников, число кейсов, подарки, текст приглашения и порядок очереди: "
+    "<b>рандом</b>, <b>свой порядок</b>, <b>порядок присоединения</b> или <b>первые Х</b>.</p>"
+    "<p>При создании нового розыгрыша незакрытые комнаты старше недели автоматически удаляются из базы.</p>"
+    "</details>"
+    "<details>"
+    "<summary>2. Приглашение, вход и ход розыгрыша</summary>"
+    "<p>Бот отправляет ведущему сообщение с кнопкой <b>Участвовать</b>. Участники заходят по ссылке "
+    "приглашения до старта и открывают закрытые кейсы строго по очереди: <b>1 участник — 1 кейс</b>.</p>"
+    "</details>"
+    "<details>"
+    "<summary>3. Завершение и отчёт ведущему</summary>"
+    "<p>Розыгрыш завершается, когда <b>не осталось закрытых кейсов</b> или когда ведущий нажмёт "
+    "<b>«Завершить розыгрыш»</b>. После этого участники видят итоги, ведущий получает отчёт в личку, "
+    "а комната удаляется из базы.</p>"
+    "</details>"
+    "<blockquote>Подсказка: один ведущий может запускать сколько угодно розыгрышей подряд.</blockquote>"
+)
 
 
 def _create_button_payload(
@@ -154,56 +148,26 @@ def _render_html_table(
     )
 
 
-async def _send_welcome_widget_message(message: types.Message) -> None:
+async def _send_welcome_rules_message(message: types.Message) -> None:
     if not message.chat:
         return
 
     keyboard = _build_create_app_keyboard()
+    rich_rules = RULES_ACCORDION_HTML or RULES_RICH_HTML
     plain_rules = (
-        "<b>Правила розыгрыша</b>\n\n"
-        "1. Ведущий создаёт розыгрыш, задаёт число участников, число кейсов, подарки и текст приглашения.\n"
-        "2. Бот отправляет ведущему сообщение с зелёной кнопкой <b>Участвовать</b> для приглашения участников.\n"
-        "3. Участники заходят в комнату по ссылке приглашения до старта розыгрыша.\n"
-        "4. Розыгрыш идёт строго по очереди: <b>1 участник — 1 кейс</b>.\n"
-        "5. После завершения все участники видят итоги, ведущий получает отчёт в личку, а комната удаляется из базы."
+        "<b>Правила работы бота</b>\n\n"
+        "1. Ведущий задаёт число участников, число кейсов, подарки, текст приглашения и режим очереди "
+        "(рандом, свой порядок, порядок присоединения, первые Х). Незакрытые комнаты старше недели "
+        "удаляются при создании нового розыгрыша.\n"
+        "2. Бот отправляет ведущему сообщение с кнопкой <b>Участвовать</b>. Участники заходят по ссылке "
+        "приглашения до старта и открывают закрытые кейсы (1 участник — 1 кейс).\n"
+        "3. Розыгрыш завершается, когда не осталось закрытых кейсов или когда ведущий нажмёт "
+        "<b>«Завершить розыгрыш»</b>. Ведущий получает отчёт в личку, комната удаляется из базы."
     )
-
-    valid_widget, size_info = _is_valid_widget_html(WELCOME_WIDGET_HTML)
-    if bot and valid_widget:
-        try:
-            markup_dict = (
-                keyboard.model_dump(mode="json", exclude_none=True)
-                if keyboard is not None
-                else None
-            )
-            sent_widget = await bot(
-                _SendWidgetMethod(
-                    chat_id=message.chat.id,
-                    html=WELCOME_WIDGET_HTML,
-                    caption="Gift Randomizer — правила розыгрыша",
-                    reply_markup=markup_dict,
-                )
-            )
-            logger.info(
-                "WIDGET_SEND_OK | chat_id=%s sent_msg_id=%s %s",
-                message.chat.id,
-                getattr(sent_widget, "message_id", None),
-                size_info,
-            )
-            return
-        except Exception as exc:
-            logger.warning(
-                "WIDGET_SEND_ERR | chat_id=%s %s reason=%r",
-                message.chat.id,
-                size_info,
-                exc,
-            )
-    elif bot:
-        logger.warning("WIDGET_SKIPPED | chat_id=%s reason=%s", message.chat.id, size_info)
 
     await _send_rich_or_html(
         chat_id=message.chat.id,
-        rich_html=RULES_RICH_HTML,
+        rich_html=rich_rules,
         fallback_html=plain_rules,
         reply_markup=keyboard,
         tag="welcome_rules",
@@ -212,17 +176,17 @@ async def _send_welcome_widget_message(message: types.Message) -> None:
 
 @dp.message(Command("start"))
 async def handle_start_command(message: types.Message) -> None:
-    await _send_welcome_widget_message(message)
+    await _send_welcome_rules_message(message)
 
 
 @dp.message(Command("info"))
 async def handle_info_command(message: types.Message) -> None:
-    await _send_welcome_widget_message(message)
+    await _send_welcome_rules_message(message)
 
 
 @dp.message()
 async def handle_bot_message(message: types.Message) -> None:
-    await _send_welcome_widget_message(message)
+    await _send_welcome_rules_message(message)
 
 
 async def setup_bot_commands() -> None:

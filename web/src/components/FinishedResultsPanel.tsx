@@ -17,11 +17,14 @@ interface FinishedResultsPanelProps {
   cases: ResultCase[];
 }
 
-function formatOutcome(member: ResultParticipant, cases: ResultCase[]): string {
+function formatOutcome(
+  member: ResultParticipant,
+  casesByNumber: Map<number, ResultCase>,
+): string {
   if (member.pickedCaseNumber === null) {
     return "Не участвовал";
   }
-  const chosenCase = cases.find((c) => c.caseNumber === member.pickedCaseNumber);
+  const chosenCase = casesByNumber.get(member.pickedCaseNumber);
   if (!chosenCase || !chosenCase.isOpened) {
     return `Кейс #${member.pickedCaseNumber}`;
   }
@@ -37,6 +40,10 @@ export function FinishedResultsPanel({
   participants,
   cases,
 }: FinishedResultsPanelProps) {
+  const casesByNumber = new Map<number, ResultCase>(
+    cases.map((item) => [item.caseNumber, item]),
+  );
+
   return (
     <section className="panel results-panel">
       <h2 className="section-heading">Розыгрыш завершён — итоги участников</h2>
@@ -44,7 +51,7 @@ export function FinishedResultsPanel({
         {participants.map((member) => {
           const chosenCase =
             member.pickedCaseNumber !== null
-              ? cases.find((c) => c.caseNumber === member.pickedCaseNumber)
+              ? casesByNumber.get(member.pickedCaseNumber)
               : undefined;
           const isWin = Boolean(chosenCase?.isOpened && chosenCase.hasPrize);
 
@@ -59,7 +66,9 @@ export function FinishedResultsPanel({
                   <span className="result-case">Кейс #{member.pickedCaseNumber}</span>
                 )}
               </div>
-              <span className="result-outcome">{formatOutcome(member, cases)}</span>
+              <span className="result-outcome">
+                {formatOutcome(member, casesByNumber)}
+              </span>
             </li>
           );
         })}

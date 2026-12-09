@@ -30,41 +30,57 @@ export function closeWebApp(): void {
   window.Telegram?.WebApp?.close?.();
 }
 
+function decodeBase64Utf8(base64UrlText: string): string {
+  let encoded = base64UrlText.replace(/-/g, "+").replace(/_/g, "/");
+  while (encoded.length % 4 !== 0) {
+    encoded += "=";
+  }
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 export function parseStartParamCredentials(rawParam: string): InviteCredentials | null {
-  if (!rawParam) {
+  const cleanParam = rawParam.trim();
+  if (!cleanParam || !cleanParam.startsWith("g_")) {
     return null;
   }
-  if (rawParam.startsWith("g_")) {
-    try {
-      let encoded = rawParam.slice(2).replace(/-/g, "+").replace(/_/g, "/");
-      while (encoded.length % 4 !== 0) {
-        encoded += "=";
-      }
-      const decodedText = atob(encoded);
-      const parsed = JSON.parse(decodedText) as { r?: string; p?: string };
-      if (parsed.r && parsed.p) {
+  try {
+    const decodedText = decodeBase64Utf8(cleanParam.slice(2));
+    const parsed = JSON.parse(decodedText) as { r?: unknown; p?: unknown };
+    if (typeof parsed.r === "string" && typeof parsed.p === "string") {
+      const roomCode = parsed.r.trim().toUpperCase();
+      if (roomCode && parsed.p.length > 0) {
         return {
-          roomCode: String(parsed.r).trim().toUpperCase(),
-          password: String(parsed.p),
+          roomCode,
+          password: parsed.p,
         };
       }
-    } catch {
-      return null;
     }
+  } catch {
+    return null;
   }
   return null;
 }
 
 export function extractInviteCredentialsFromLocation(): InviteCredentials | null {
   const params = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+
   const startParam =
     window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
     params.get("tgWebAppStartParam") ||
+    params.get("startapp") ||
+    hashParams.get("tgWebAppStartParam") ||
+    hashParams.get("startapp") ||
     "";
   const fromStartParam = parseStartParamCredentials(startParam);
 
-  const queryCode = (params.get("room") || "").trim().toUpperCase();
-  const queryPwd = params.get("pwd") || "";
+  const queryCode = (params.get("room") || hashParams.get("room") || "").trim().toUpperCase();
+  const queryPwd = params.get("pwd") ?? hashParams.get("pwd") ?? "";
 
   const resolvedCode = fromStartParam?.roomCode || queryCode;
   const resolvedPwd = fromStartParam?.password || queryPwd;

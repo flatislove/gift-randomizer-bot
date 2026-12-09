@@ -48,6 +48,8 @@ class Room(Base):
     creator_telegram_id = Column(BigInteger, nullable=False, index=True)
     max_participants = Column(Integer, nullable=False)
     total_cases = Column(Integer, nullable=False)
+    queue_mode = Column(String(20), nullable=False, default="join_order")  # random | custom | join_order | first_x
+    queue_first_x = Column(Integer, nullable=True)
     status = Column(String(20), nullable=False, default="lobby")  # lobby | active | finished
     current_turn_index = Column(Integer, nullable=False, default=0)
     created_at = Column(

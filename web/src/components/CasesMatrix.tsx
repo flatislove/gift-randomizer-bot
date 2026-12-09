@@ -61,8 +61,12 @@ export function CasesMatrix({
             key={caseItem.caseNumber}
             type="button"
             className={`slot-card slot-compact ${stateClass}${animClass}`}
-            disabled={!canOpenThis && caseItem.isOpened}
-            onClick={() => canOpenThis && void onPickCase(caseItem.caseNumber)}
+            disabled={!canOpenThis}
+            onClick={() => {
+              if (canOpenThis) {
+                void onPickCase(caseItem.caseNumber);
+              }
+            }}
           >
             <div className="slot-top">
               <span className="slot-num">#{caseItem.caseNumber}</span>
@@ -80,7 +84,7 @@ export function CasesMatrix({
             {!caseItem.isOpened ? (
               <div className="slot-closed-content slot-closed-compact">
                 <span className="slot-closed-title">
-                  {canOpenThis ? "Выбрать" : "Ждёт"}
+                  {canOpenThis ? "Выбрать" : canPick ? "Ждёт" : "Закрыто"}
                 </span>
               </div>
             ) : (

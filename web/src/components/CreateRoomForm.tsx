@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+export type QueueMode = "random" | "custom" | "join_order" | "first_x";
+
 export interface PrizeDraft {
   title: string;
   description: string;
@@ -12,6 +14,8 @@ interface CreateRoomFormProps {
     inviteMessage: string;
     maxParticipants: number;
     totalCases: number;
+    queueMode: QueueMode;
+    queueFirstX: number | null;
     prizes: PrizeDraft[];
   }) => Promise<void>;
 }
@@ -32,9 +36,25 @@ export function CreateRoomForm({
   const [inviteMessage, setInviteMessage] = useState<string>("");
   const [maxParticipants, setMaxParticipants] = useState<number>(4);
   const [totalCases, setTotalCases] = useState<number>(6);
+  const [queueMode, setQueueMode] = useState<QueueMode>("join_order");
+  const [queueFirstX, setQueueFirstX] = useState<number>(2);
   const [prizeTitle, setPrizeTitle] = useState<string>("");
   const [prizeDescription, setPrizeDescription] = useState<string>("");
   const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
+
+  const handleMaxParticipantsChange = (nextMax: number) => {
+    setMaxParticipants(nextMax);
+    if (queueFirstX > nextMax) {
+      setQueueFirstX(nextMax);
+    }
+  };
+
+  const handleQueueModeChange = (nextMode: QueueMode) => {
+    setQueueMode(nextMode);
+    if (nextMode === "first_x") {
+      setQueueFirstX((prev) => Math.max(1, Math.min(maxParticipants, prev || 1)));
+    }
+  };
 
   const handleAddPrize = () => {
     const cleanTitle = prizeTitle.trim();
@@ -65,10 +85,16 @@ export function CreateRoomForm({
       onValidationError("Количество участников не может превышать число кейсов");
       return;
     }
+    if (queueMode === "first_x" && (queueFirstX < 1 || queueFirstX > maxParticipants)) {
+      onValidationError("Для режима «первые Х» укажите X от 1 до лимита участников");
+      return;
+    }
     await onSubmit({
       inviteMessage: inviteMessage.trim(),
       maxParticipants,
       totalCases,
+      queueMode,
+      queueFirstX: queueMode === "first_x" ? queueFirstX : null,
       prizes: prizesList,
     });
   };
@@ -95,7 +121,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={maxParticipants}
-            onChange={(e) => setMaxParticipants(clampCount(e.target.value))}
+            onChange={(e) => handleMaxParticipantsChange(clampCount(e.target.value))}
           />
         </label>
 
@@ -109,6 +135,36 @@ export function CreateRoomForm({
             onChange={(e) => setTotalCases(clampCount(e.target.value))}
           />
         </label>
+      </div>
+
+      <div className="two-col">
+        <label className="input-group">
+          <span>Режим очереди</span>
+          <select
+            value={queueMode}
+            onChange={(e) => handleQueueModeChange(e.target.value as QueueMode)}
+          >
+            <option value="random">Рандом</option>
+            <option value="custom">Свой порядок</option>
+            <option value="join_order">Порядок присоединения</option>
+            <option value="first_x">Первые Х</option>
+          </select>
+        </label>
+
+        {queueMode === "first_x" && (
+          <label className="input-group">
+            <span>Сколько первых участников (X)</span>
+            <input
+              type="number"
+              min={1}
+              max={maxParticipants}
+              value={queueFirstX}
+              onChange={(e) =>
+                setQueueFirstX(Math.min(maxParticipants, clampCount(e.target.value)))
+              }
+            />
+          </label>
+        )}
       </div>
 
       <div className="prize-builder">

@@ -37,6 +37,14 @@ body,
   color: #f4f1ff;
 }
 
+.section-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .section-heading {
   margin: 0;
   font-size: 16px;
@@ -98,7 +106,8 @@ body,
 }
 
 input,
-textarea {
+textarea,
+select {
   width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -106,7 +115,14 @@ textarea {
   background-color: #0e0c1a;
   color: #f4f1ff;
   font-size: 14px;
+}
+
+textarea {
   resize: vertical;
+}
+
+select {
+  cursor: pointer;
 }
 
 .prize-builder {
@@ -178,6 +194,16 @@ textarea {
   color: #f4f1ff;
 }
 
+.btn-finish {
+  background-color: rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.btn-finish:hover:not(:disabled) {
+  background-color: rgba(239, 68, 68, 0.28);
+}
+
 .btn-ghost {
   padding: 8px 12px;
   font-size: 13px;
@@ -228,6 +254,8 @@ textarea {
 .picked-tag,
 .wait-tag,
 .org-tag,
+.mode-badge,
+.skipped-tag,
 .slot-badge {
   font-size: 11px;
   font-weight: 700;
@@ -242,9 +270,20 @@ textarea {
   color: #ffffff;
 }
 
+.mode-badge {
+  background-color: rgba(124, 58, 237, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.45);
+  color: #ddd6fe;
+}
+
 .org-tag {
   background-color: rgba(245, 158, 11, 0.22);
   color: #fcd34d;
+}
+
+.skipped-tag {
+  background-color: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
 }
 
 .picked-tag {
@@ -543,6 +582,10 @@ textarea {
 
 .queue-row.active-row {
   border-color: #a78bfa;
+}
+
+.queue-row.inactive-queue-row {
+  opacity: 0.65;
 }
 
 .queue-person {
