@@ -1,0 +1,159 @@
+import { useState } from "react";
+
+export interface PrizeDraft {
+  title: string;
+  description: string;
+}
+
+interface CreateRoomFormProps {
+  loading: boolean;
+  onValidationError: (message: string) => void;
+  onSubmit: (payload: {
+    inviteMessage: string;
+    maxParticipants: number;
+    totalCases: number;
+    prizes: PrizeDraft[];
+  }) => Promise<void>;
+}
+
+export function CreateRoomForm({
+  loading,
+  onValidationError,
+  onSubmit,
+}: CreateRoomFormProps) {
+  const [inviteMessage, setInviteMessage] = useState<string>("");
+  const [maxParticipants, setMaxParticipants] = useState<number>(4);
+  const [totalCases, setTotalCases] = useState<number>(6);
+  const [prizeTitle, setPrizeTitle] = useState<string>("");
+  const [prizeDescription, setPrizeDescription] = useState<string>("");
+  const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
+
+  const handleAddPrize = () => {
+    const cleanTitle = prizeTitle.trim();
+    if (!cleanTitle) {
+      onValidationError("Укажите название подарка");
+      return;
+    }
+    onValidationError("");
+    setPrizesList([
+      ...prizesList,
+      { title: cleanTitle, description: prizeDescription.trim() },
+    ]);
+    setPrizeTitle("");
+    setPrizeDescription("");
+  };
+
+  const handleRemovePrize = (indexToRemove: number) => {
+    setPrizesList(prizesList.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  const handleCreateClick = async () => {
+    onValidationError("");
+    if (prizesList.length > totalCases) {
+      onValidationError("Подарков не может быть больше числа кейсов");
+      return;
+    }
+    if (maxParticipants > totalCases) {
+      onValidationError("Количество участников не может превышать число кейсов");
+      return;
+    }
+    await onSubmit({
+      inviteMessage: inviteMessage.trim(),
+      maxParticipants,
+      totalCases,
+      prizes: prizesList,
+    });
+  };
+
+  return (
+    <section className="panel form-stack">
+      <h2 className="section-heading">Создать розыгрыш</h2>
+
+      <label className="input-group">
+        <span>Сообщение (текст над кнопкой «Участвовать» в личке бота)</span>
+        <textarea
+          rows={3}
+          value={inviteMessage}
+          onChange={(e) => setInviteMessage(e.target.value)}
+          placeholder="Напишите текст приглашения для участников..."
+        />
+      </label>
+
+      <div className="two-col">
+        <label className="input-group">
+          <span>Количество участников</span>
+          <input
+            type="number"
+            min={1}
+            max={100}
+            value={maxParticipants}
+            onChange={(e) => setMaxParticipants(Number(e.target.value))}
+          />
+        </label>
+
+        <label className="input-group">
+          <span>Количество кейсов</span>
+          <input
+            type="number"
+            min={1}
+            max={100}
+            value={totalCases}
+            onChange={(e) => setTotalCases(Number(e.target.value))}
+          />
+        </label>
+      </div>
+
+      <div className="prize-builder">
+        <h3 className="sub-heading">Подарки с описанием</h3>
+        <p className="panel-note">
+          Остальные кейсы автоматически будут пустыми. Призы распределятся случайно при создании.
+        </p>
+
+        <input
+          type="text"
+          value={prizeTitle}
+          onChange={(e) => setPrizeTitle(e.target.value)}
+          placeholder="Название подарка"
+        />
+        <textarea
+          rows={2}
+          value={prizeDescription}
+          onChange={(e) => setPrizeDescription(e.target.value)}
+          placeholder="Описание подарка"
+        />
+        <button type="button" className="btn-secondary" onClick={handleAddPrize}>
+          Добавить подарок
+        </button>
+
+        {prizesList.length > 0 && (
+          <ul className="prize-list">
+            {prizesList.map((item, idx) => (
+              <li key={`${item.title}-${idx}`} className="prize-row">
+                <div>
+                  <strong>{item.title}</strong>
+                  {item.description && <p className="prize-desc">{item.description}</p>}
+                </div>
+                <button
+                  type="button"
+                  className="btn-mini"
+                  onClick={() => handleRemovePrize(idx)}
+                >
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <button
+        type="button"
+        className="btn-primary btn-participate"
+        disabled={loading}
+        onClick={handleCreateClick}
+      >
+        Создать
+      </button>
+    </section>
+  );
+}

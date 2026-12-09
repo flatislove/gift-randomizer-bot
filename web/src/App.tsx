@@ -1,22 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import { CasesMatrix, type MatrixCaseItem } from "./components/CasesMatrix";
+import { CreateRoomForm, type PrizeDraft } from "./components/CreateRoomForm";
+import { FinishedResultsPanel } from "./components/FinishedResultsPanel";
+import {
+  ParticipantsQueue,
+  type QueueParticipantItem,
+} from "./components/ParticipantsQueue";
 import "./styles.css";
-
-interface ParticipantItem {
-  telegramId: number;
-  displayName: string;
-  queueOrder: number;
-  pickedCaseNumber: number | null;
-  isOrganizer: boolean;
-}
-
-interface CaseItem {
-  caseNumber: number;
-  isOpened: boolean;
-  hasPrize: boolean | null;
-  prizeTitle: string | null;
-  prizeDescription: string | null;
-  openedByTelegramId: number | null;
-}
+import {
+  applyDarkTheme,
+  extractInviteCredentialsFromLocation,
+  getTelegramInitData,
+} from "./telegram";
 
 interface RoomState {
   roomId: string;
@@ -27,72 +22,10 @@ interface RoomState {
   totalCases: number;
   status: "lobby" | "active" | "finished";
   currentTurnIndex: number;
-  currentPlayer: ParticipantItem | null;
+  currentPlayer: QueueParticipantItem | null;
   canPick: boolean;
-  participants: ParticipantItem[];
-  cases: CaseItem[];
-}
-
-interface PrizeDraft {
-  title: string;
-  description: string;
-}
-
-interface InviteCredentials {
-  roomCode: string;
-  password: string;
-}
-
-declare global {
-  interface Window {
-    Telegram?: {
-      WebApp?: {
-        initData?: string;
-        initDataUnsafe?: {
-          start_param?: string;
-        };
-        ready?: () => void;
-        expand?: () => void;
-        setBackgroundColor?: (color: string) => void;
-        setHeaderColor?: (color: string) => void;
-        setBottomBarColor?: (color: string) => void;
-      };
-    };
-  }
-}
-
-function parseStartParamCredentials(rawParam: string): InviteCredentials | null {
-  if (!rawParam) {
-    return null;
-  }
-  if (rawParam.startsWith("g_")) {
-    try {
-      let encoded = rawParam.slice(2).replace(/-/g, "+").replace(/_/g, "/");
-      while (encoded.length % 4 !== 0) {
-        encoded += "=";
-      }
-      const decodedText = atob(encoded);
-      const parsed = JSON.parse(decodedText) as { r?: string; p?: string };
-      if (parsed.r && parsed.p) {
-        return {
-          roomCode: String(parsed.r).trim().toUpperCase(),
-          password: String(parsed.p),
-        };
-      }
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function applyDarkTheme(): void {
-  const tgApp = window.Telegram?.WebApp;
-  tgApp?.ready?.();
-  tgApp?.expand?.();
-  tgApp?.setBackgroundColor?.("#0b0a14");
-  tgApp?.setHeaderColor?.("#0b0a14");
-  tgApp?.setBottomBarColor?.("#0b0a14");
+  participants: QueueParticipantItem[];
+  cases: MatrixCaseItem[];
 }
 
 export default function App() {
@@ -103,20 +36,10 @@ export default function App() {
   const [justOpenedCase, setJustOpenedCase] = useState<number | null>(null);
   const autoJoinAttemptedRef = useRef<boolean>(false);
 
-  const [inviteMessage, setInviteMessage] = useState<string>("");
-  const [maxParticipants, setMaxParticipants] = useState<number>(4);
-  const [totalCases, setTotalCases] = useState<number>(6);
-  const [prizeTitle, setPrizeTitle] = useState<string>("");
-  const [prizeDescription, setPrizeDescription] = useState<string>("");
-  const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
-
-  const buildHeaders = (): Record<string, string> => {
-    const initData = window.Telegram?.WebApp?.initData || "";
-    return {
-      "Content-Type": "application/json",
-      "X-Telegram-Init-Data": initData,
-    };
-  };
+  const buildHeaders = (): Record<string, string> => ({
+    "Content-Type": "application/json",
+    "X-Telegram-Init-Data": getTelegramInitData(),
+  });
 
   const joinWithCredentials = async (codeValue: string, passwordValue: string) => {
     const normalizedCode = codeValue.trim().toUpperCase();
@@ -154,7 +77,7 @@ export default function App() {
     try {
       const response = await fetch(`/api/rooms/${encodeURIComponent(targetRoomId)}`, {
         headers: {
-          "X-Telegram-Init-Data": window.Telegram?.WebApp?.initData || "",
+          "X-Telegram-Init-Data": getTelegramInitData(),
         },
       });
       if (!response.ok) {
@@ -169,20 +92,10 @@ export default function App() {
 
   useEffect(() => {
     applyDarkTheme();
-
-    const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param || "";
-    const fromStartParam = parseStartParamCredentials(startParam);
-
-    const params = new URLSearchParams(window.location.search);
-    const queryCode = (params.get("room") || "").trim().toUpperCase();
-    const queryPwd = params.get("pwd") || "";
-
-    const resolvedCode = fromStartParam?.roomCode || queryCode;
-    const resolvedPwd = fromStartParam?.password || queryPwd;
-
-    if (resolvedCode && resolvedPwd && !autoJoinAttemptedRef.current) {
+    const creds = extractInviteCredentialsFromLocation();
+    if (creds && !autoJoinAttemptedRef.current) {
       autoJoinAttemptedRef.current = true;
-      void joinWithCredentials(resolvedCode, resolvedPwd);
+      void joinWithCredentials(creds.roomCode, creds.password);
     }
   }, []);
 
@@ -206,46 +119,22 @@ export default function App() {
     return () => window.clearTimeout(timerId);
   }, [justOpenedCase]);
 
-  const handleAddPrize = () => {
-    const cleanTitle = prizeTitle.trim();
-    if (!cleanTitle) {
-      setErrorText("Укажите название подарка");
-      return;
-    }
-    setErrorText("");
-    setPrizesList([
-      ...prizesList,
-      { title: cleanTitle, description: prizeDescription.trim() },
-    ]);
-    setPrizeTitle("");
-    setPrizeDescription("");
-  };
-
-  const handleRemovePrize = (indexToRemove: number) => {
-    setPrizesList(prizesList.filter((_, idx) => idx !== indexToRemove));
-  };
-
-  const handleCreateRoom = async () => {
-    setErrorText("");
-    if (prizesList.length > totalCases) {
-      setErrorText("Подарков не может быть больше числа кейсов");
-      return;
-    }
-    if (maxParticipants > totalCases) {
-      setErrorText("Количество участников не может превышать число кейсов");
-      return;
-    }
-
+  const handleCreateRoom = async (payload: {
+    inviteMessage: string;
+    maxParticipants: number;
+    totalCases: number;
+    prizes: PrizeDraft[];
+  }) => {
     setLoading(true);
     try {
       const response = await fetch("/api/rooms", {
         method: "POST",
         headers: buildHeaders(),
         body: JSON.stringify({
-          invite_message: inviteMessage.trim(),
-          max_participants: maxParticipants,
-          total_cases: totalCases,
-          prizes: prizesList,
+          invite_message: payload.inviteMessage,
+          max_participants: payload.maxParticipants,
+          total_cases: payload.totalCases,
+          prizes: payload.prizes,
         }),
       });
       const data = await response.json();
@@ -384,22 +273,6 @@ export default function App() {
     return found ? found.displayName : "Участник";
   };
 
-  const getParticipantOutcomeText = (member: ParticipantItem): string => {
-    if (member.pickedCaseNumber === null || !room) {
-      return "Не участвовал";
-    }
-    const chosenCase = room.cases.find((c) => c.caseNumber === member.pickedCaseNumber);
-    if (!chosenCase || !chosenCase.isOpened) {
-      return `Кейс #${member.pickedCaseNumber}`;
-    }
-    if (chosenCase.hasPrize && chosenCase.prizeTitle) {
-      return chosenCase.prizeDescription
-        ? `${chosenCase.prizeTitle} — ${chosenCase.prizeDescription}`
-        : chosenCase.prizeTitle;
-    }
-    return "Пусто";
-  };
-
   return (
     <div className="screen-wrap dark-forced">
       <header className="header-bar">
@@ -442,95 +315,11 @@ export default function App() {
       )}
 
       {mode === "create" && (
-        <section className="panel form-stack">
-          <h2 className="section-heading">Создать розыгрыш</h2>
-
-          <label className="input-group">
-            <span>Сообщение (текст над кнопкой «Участвовать» в личке бота)</span>
-            <textarea
-              rows={3}
-              value={inviteMessage}
-              onChange={(e) => setInviteMessage(e.target.value)}
-              placeholder="Напишите текст приглашения для участников..."
-            />
-          </label>
-
-          <div className="two-col">
-            <label className="input-group">
-              <span>Количество участников</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                value={maxParticipants}
-                onChange={(e) => setMaxParticipants(Number(e.target.value))}
-              />
-            </label>
-
-            <label className="input-group">
-              <span>Количество кейсов</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                value={totalCases}
-                onChange={(e) => setTotalCases(Number(e.target.value))}
-              />
-            </label>
-          </div>
-
-          <div className="prize-builder">
-            <h3 className="sub-heading">Подарки с описанием</h3>
-            <p className="panel-note">
-              Остальные кейсы автоматически будут пустыми. Призы распределятся случайно при создании.
-            </p>
-
-            <input
-              type="text"
-              value={prizeTitle}
-              onChange={(e) => setPrizeTitle(e.target.value)}
-              placeholder="Название подарка"
-            />
-            <textarea
-              rows={2}
-              value={prizeDescription}
-              onChange={(e) => setPrizeDescription(e.target.value)}
-              placeholder="Описание подарка"
-            />
-            <button type="button" className="btn-secondary" onClick={handleAddPrize}>
-              Добавить подарок
-            </button>
-
-            {prizesList.length > 0 && (
-              <ul className="prize-list">
-                {prizesList.map((item, idx) => (
-                  <li key={`${item.title}-${idx}`} className="prize-row">
-                    <div>
-                      <strong>{item.title}</strong>
-                      {item.description && <p className="prize-desc">{item.description}</p>}
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-mini"
-                      onClick={() => handleRemovePrize(idx)}
-                    >
-                      ✕
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <button
-            type="button"
-            className="btn-primary btn-participate"
-            disabled={loading}
-            onClick={handleCreateRoom}
-          >
-            Создать
-          </button>
-        </section>
+        <CreateRoomForm
+          loading={loading}
+          onValidationError={setErrorText}
+          onSubmit={handleCreateRoom}
+        />
       )}
 
       {mode === "room" && room && (
@@ -557,7 +346,7 @@ export default function App() {
                 type="button"
                 className="btn-primary btn-participate"
                 disabled={loading || room.participants.length === 0}
-                onClick={handleStartRaffle}
+                onClick={() => void handleStartRaffle()}
               >
                 Начать розыгрыш
               </button>
@@ -576,164 +365,30 @@ export default function App() {
           )}
 
           {room.status === "finished" && (
-            <section className="panel results-panel">
-              <h2 className="section-heading">Розыгрыш завершён — итоги участников</h2>
-              <ul className="results-list">
-                {room.participants.map((member) => {
-                  const chosenCase =
-                    member.pickedCaseNumber !== null
-                      ? room.cases.find((c) => c.caseNumber === member.pickedCaseNumber)
-                      : undefined;
-                  const isWin = Boolean(chosenCase?.isOpened && chosenCase.hasPrize);
-
-                  return (
-                    <li
-                      key={member.telegramId}
-                      className={isWin ? "result-row result-win" : "result-row result-empty"}
-                    >
-                      <div className="result-person">
-                        <strong>{member.displayName}</strong>
-                        {member.pickedCaseNumber !== null && (
-                          <span className="result-case">Кейс #{member.pickedCaseNumber}</span>
-                        )}
-                      </div>
-                      <span className="result-outcome">{getParticipantOutcomeText(member)}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
+            <FinishedResultsPanel
+              participants={room.participants}
+              cases={room.cases}
+            />
           )}
 
-          <section className="cases-matrix">
-            {room.cases.map((caseItem) => {
-              const canOpenThis = !caseItem.isOpened && room.canPick && !loading;
-              const isJustOpened = caseItem.isOpened && justOpenedCase === caseItem.caseNumber;
-              const stateClass = !caseItem.isOpened
-                ? canOpenThis
-                  ? "slot-closed slot-playable"
-                  : "slot-closed slot-locked"
-                : caseItem.hasPrize
-                  ? "slot-opened slot-gold"
-                  : "slot-opened slot-red";
-              const animClass = isJustOpened ? " reveal-animate" : "";
+          <CasesMatrix
+            cases={room.cases}
+            canPick={room.canPick}
+            loading={loading}
+            justOpenedCase={justOpenedCase}
+            getParticipantName={getParticipantName}
+            onPickCase={handlePickCase}
+          />
 
-              return (
-                <button
-                  key={caseItem.caseNumber}
-                  type="button"
-                  className={`slot-card ${stateClass}${animClass}`}
-                  disabled={!canOpenThis && caseItem.isOpened}
-                  onClick={() => canOpenThis && handlePickCase(caseItem.caseNumber)}
-                >
-                  <div className="slot-top">
-                    <span className="slot-num">#{caseItem.caseNumber}</span>
-                    <span className="slot-badge">
-                      {!caseItem.isOpened
-                        ? canOpenThis
-                          ? "ОТКРЫТЬ"
-                          : "ЗАКРЫТО"
-                        : caseItem.hasPrize
-                          ? "УСПЕХ"
-                          : "ПУСТО"}
-                    </span>
-                  </div>
-
-                  {!caseItem.isOpened ? (
-                    <div className="slot-closed-content">
-                      <span className="slot-closed-title">
-                        {canOpenThis ? "Нажмите для выбора" : "Ожидает хода"}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="slot-opened-content">
-                      {caseItem.hasPrize ? (
-                        <>
-                          <strong className="slot-prize-title">{caseItem.prizeTitle}</strong>
-                          {caseItem.prizeDescription && (
-                            <p className="slot-prize-desc">{caseItem.prizeDescription}</p>
-                          )}
-                          <span className="slot-winner">
-                            Получил: {getParticipantName(caseItem.openedByTelegramId)}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <strong className="slot-fail-title">Пусто</strong>
-                          <span className="slot-winner">
-                            Открыл: {getParticipantName(caseItem.openedByTelegramId)}
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </section>
-
-          <section className="panel">
-            <h2 className="section-heading">Участники</h2>
-            <ol className="queue-list">
-              {room.participants.map((member, idx) => {
-                const isTurnNow = room.status === "active" && idx === room.currentTurnIndex;
-                return (
-                  <li
-                    key={member.telegramId}
-                    className={isTurnNow ? "queue-row active-row" : "queue-row"}
-                  >
-                    <div className="queue-person">
-                      <strong>#{idx + 1}</strong>
-                      <span>{member.displayName}</span>
-                      {member.isOrganizer && <span className="org-tag">Ведущий</span>}
-                    </div>
-
-                    <div className="queue-right">
-                      {member.pickedCaseNumber !== null ? (
-                        <span className="picked-tag">Кейс #{member.pickedCaseNumber}</span>
-                      ) : isTurnNow ? (
-                        <span className="now-tag">Ходит сейчас</span>
-                      ) : (
-                        <span className="wait-tag">Ждёт</span>
-                      )}
-
-                      {room.isOrganizer && room.status === "lobby" && (
-                        <div className="order-controls">
-                          <button
-                            type="button"
-                            className="btn-mini"
-                            disabled={idx === 0 || loading}
-                            onClick={() => handleMoveParticipant(idx, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-mini"
-                            disabled={idx === room.participants.length - 1 || loading}
-                            onClick={() => handleMoveParticipant(idx, 1)}
-                          >
-                            ↓
-                          </button>
-                        </div>
-                      )}
-
-                      {room.isOrganizer && (
-                        <button
-                          type="button"
-                          className="btn-kick"
-                          disabled={loading}
-                          onClick={() => handleRemoveParticipant(member.telegramId)}
-                        >
-                          Исключить
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
+          <ParticipantsQueue
+            participants={room.participants}
+            status={room.status}
+            currentTurnIndex={room.currentTurnIndex}
+            isOrganizer={room.isOrganizer}
+            loading={loading}
+            onMoveParticipant={handleMoveParticipant}
+            onRemoveParticipant={handleRemoveParticipant}
+          />
         </>
       )}
     </div>
