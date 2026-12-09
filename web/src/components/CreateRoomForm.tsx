@@ -148,11 +148,11 @@ export function CreateRoomForm({
 
       <button
         type="button"
-        className="btn-primary btn-participate"
+        className="btn-primary btn-participate btn-green"
         disabled={loading}
         onClick={handleCreateClick}
       >
-        Создать
+        Создать розыгрыш
       </button>
     </section>
   );

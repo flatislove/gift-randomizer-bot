@@ -1,4 +1,4 @@
-import json
+import html
 from typing import Any
 
 from aiogram import Bot, Dispatcher, types
@@ -10,7 +10,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_TEXT
+from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML
 from backend.db import RoomCase, RoomParticipant
 from backend.security import build_room_invite_url
 
@@ -18,26 +18,59 @@ bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
 
 
-def _build_app_keyboard() -> InlineKeyboardMarkup | None:
+def _create_button_payload(text: str, *, url: str | None = None, web_app: WebAppInfo | None = None) -> dict[str, Any]:
+    button: dict[str, Any] = {
+        "text": text,
+        "style": "success",
+    }
+    if url is not None:
+        button["url"] = url
+    if web_app is not None:
+        button["web_app"] = {"url": web_app.url}
+    return button
+
+
+def _build_create_app_keyboard() -> InlineKeyboardMarkup | None:
     if not PUBLIC_BASE_URL:
         return None
+    create_url = f"{PUBLIC_BASE_URL}?mode=create"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    text="Открыть розыгрыш",
-                    web_app=WebAppInfo(url=PUBLIC_BASE_URL),
+                InlineKeyboardButton.model_validate(
+                    _create_button_payload(
+                        "Создать розыгрыш",
+                        web_app=WebAppInfo(url=create_url),
+                    )
                 )
             ]
         ]
     )
 
 
+async def _send_rich_message(
+    chat_id: int,
+    rich_html: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    if not bot:
+        return
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "rich_message": {"html": rich_html},
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup.model_dump(mode="json", exclude_none=True)
+    await bot("sendRichMessage", **payload)
+
+
 async def _send_rules_message(message: types.Message) -> None:
-    await message.answer(
-        RULES_TEXT,
-        parse_mode="HTML",
-        reply_markup=_build_app_keyboard(),
+    if not message.chat:
+        return
+    await _send_rich_message(
+        chat_id=message.chat.id,
+        rich_html=RULES_RICH_HTML,
+        reply_markup=_build_create_app_keyboard(),
     )
 
 
@@ -81,48 +114,39 @@ async def send_organizer_invite(
         return
     invite_url = build_room_invite_url(room_code, password)
     clean_message = invite_message.strip()
-    text = (
+    raw_text = (
         clean_message
         if clean_message
         else f"Розыгрыш (создан пользователем {organizer_display_name})"
     )
+    rich_html = f"<p>{html.escape(raw_text)}</p>"
 
     reply_markup = None
     if invite_url:
         reply_markup = InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    InlineKeyboardButton(
-                        text="Участвовать",
-                        url=invite_url,
+                    InlineKeyboardButton.model_validate(
+                        _create_button_payload("Участвовать", url=invite_url)
                     )
                 ]
             ]
         )
-    try:
-        await bot.send_message(
-            chat_id=organizer_telegram_id,
-            text=text,
-            reply_markup=reply_markup,
-        )
-    except Exception:
-        pass
+
+    await _send_rich_message(
+        chat_id=organizer_telegram_id,
+        rich_html=rich_html,
+        reply_markup=reply_markup,
+    )
 
 
-def _build_rich_text_report(
+def _build_rich_table_report_html(
     host_name: str,
     participants: list[RoomParticipant],
     cases: list[RoomCase],
-) -> tuple[list[dict[str, Any]], str]:
+) -> str:
     cases_by_num = {c.case_number: c for c in cases}
-    rows: list[list[dict[str, Any]]] = [
-        [
-            {"type": "text", "text": "Участник"},
-            {"type": "text", "text": "Кейс"},
-            {"type": "text", "text": "Результат"},
-        ]
-    ]
-    plain_lines = [f"Отчёт по завершённому розыгрышу. Ведущий: {host_name}"]
+    body_rows: list[str] = []
 
     for member in participants:
         case_label = (
@@ -145,23 +169,27 @@ def _build_rich_text_report(
         else:
             outcome = "Не участвовал"
 
-        rows.append(
-            [
-                {"type": "text", "text": member.display_name},
-                {"type": "text", "text": case_label},
-                {"type": "text", "text": outcome},
-            ]
+        body_rows.append(
+            "<tr>"
+            f"<td>{html.escape(member.display_name)}</td>"
+            f"<td>{html.escape(case_label)}</td>"
+            f"<td>{html.escape(outcome)}</td>"
+            "</tr>"
         )
-        plain_lines.append(f"• {member.display_name} ({case_label}): {outcome}")
 
-    rich_text_blocks: list[dict[str, Any]] = [
-        {"type": "text", "text": f"Розыгрыш завершён · Ведущий: {host_name}\n\n"},
-        {
-            "type": "table",
-            "rows": rows,
-        },
-    ]
-    return rich_text_blocks, "\n".join(plain_lines)
+    table_html = (
+        "<table>"
+        "<thead>"
+        "<tr><th>Участник</th><th>Кейс</th><th>Результат</th></tr>"
+        "</thead>"
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        "</table>"
+    )
+    return (
+        f"<h3>Отчёт по розыгрышу</h3>"
+        f"<p>Ведущий: <b>{html.escape(host_name)}</b></p>"
+        f"{table_html}"
+    )
 
 
 async def send_finished_report_to_host(
@@ -172,18 +200,8 @@ async def send_finished_report_to_host(
 ) -> None:
     if not bot:
         return
-    rich_blocks, plain_fallback = _build_rich_text_report(host_name, participants, cases)
-    try:
-        await bot(
-            "sendMessage",
-            chat_id=organizer_telegram_id,
-            rich_text=json.dumps(rich_blocks, ensure_ascii=False),
-        )
-    except Exception:
-        try:
-            await bot.send_message(
-                chat_id=organizer_telegram_id,
-                text=plain_fallback,
-            )
-        except Exception:
-            pass
+    report_html = _build_rich_table_report_html(host_name, participants, cases)
+    await _send_rich_message(
+        chat_id=organizer_telegram_id,
+        rich_html=report_html,
+    )

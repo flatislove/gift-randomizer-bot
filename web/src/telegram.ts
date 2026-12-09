@@ -13,6 +13,7 @@ declare global {
         };
         ready?: () => void;
         expand?: () => void;
+        close?: () => void;
         setBackgroundColor?: (color: string) => void;
         setHeaderColor?: (color: string) => void;
         setBottomBarColor?: (color: string) => void;
@@ -23,6 +24,10 @@ declare global {
 
 export function getTelegramInitData(): string {
   return window.Telegram?.WebApp?.initData || "";
+}
+
+export function closeWebApp(): void {
+  window.Telegram?.WebApp?.close?.();
 }
 
 export function parseStartParamCredentials(rawParam: string): InviteCredentials | null {

@@ -9,6 +9,7 @@ import {
 import "./styles.css";
 import {
   applyDarkTheme,
+  closeWebApp,
   extractInviteCredentialsFromLocation,
   getTelegramInitData,
 } from "./telegram";
@@ -29,7 +30,7 @@ interface RoomState {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<"home" | "create" | "room">("home");
+  const [mode, setMode] = useState<"create" | "room">("create");
   const [room, setRoom] = useState<RoomState | null>(null);
   const [errorText, setErrorText] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
@@ -96,6 +97,8 @@ export default function App() {
     if (creds && !autoJoinAttemptedRef.current) {
       autoJoinAttemptedRef.current = true;
       void joinWithCredentials(creds.roomCode, creds.password);
+    } else {
+      setMode("create");
     }
   }, []);
 
@@ -139,13 +142,12 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось создать комнату");
+        setErrorText(data.detail || "Не удалось создать розыгрыш");
         return;
       }
-      setRoom(data);
-      setMode("room");
+      closeWebApp();
     } catch {
-      setErrorText("Ошибка сети при создании комнаты");
+      setErrorText("Ошибка сети при создании розыгрыша");
     } finally {
       setLoading(false);
     }
@@ -277,42 +279,9 @@ export default function App() {
     <div className="screen-wrap dark-forced">
       <header className="header-bar">
         <h1 className="app-title">Gift Randomizer</h1>
-        {mode !== "home" && (
-          <button
-            type="button"
-            className="btn-ghost"
-            onClick={() => {
-              setErrorText("");
-              setMode("home");
-            }}
-          >
-            На главную
-          </button>
-        )}
       </header>
 
       {errorText && <div className="error-box">{errorText}</div>}
-
-      {mode === "home" && (
-        <section className="panel choice-panel">
-          <p className="panel-note">
-            Создайте розыгрыш — бот пришлёт в личку сообщение с кнопкой «Участвовать». Правило: 1 участник — 1 кейс.
-          </p>
-          <div className="home-stack">
-            <button
-              type="button"
-              className="btn-primary btn-create-hero"
-              disabled={loading}
-              onClick={() => {
-                setErrorText("");
-                setMode("create");
-              }}
-            >
-              Создать розыгрыш
-            </button>
-          </div>
-        </section>
-      )}
 
       {mode === "create" && (
         <CreateRoomForm
@@ -344,7 +313,7 @@ export default function App() {
             {room.isOrganizer && room.status === "lobby" && (
               <button
                 type="button"
-                className="btn-primary btn-participate"
+                className="btn-primary btn-participate btn-green"
                 disabled={loading || room.participants.length === 0}
                 onClick={() => void handleStartRaffle()}
               >
