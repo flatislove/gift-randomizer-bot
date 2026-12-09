@@ -1,13 +1,15 @@
 import html
+import logging
 from typing import Any
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.methods import TelegramMethod
+from aiogram.methods import SendRichMessage
 from aiogram.types import (
     BotCommand,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InputRichMessage,
     WebAppInfo,
 )
 
@@ -15,26 +17,10 @@ from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML, WELCOME_
 from backend.db import RoomCase, RoomParticipant
 from backend.security import build_room_invite_url
 
+logger = logging.getLogger("gift_randomizer.telegram")
+
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
-
-
-class _SendRichMessageMethod(TelegramMethod[Any]):
-    __returning__: Any = Any
-    __api_method__: str = "sendRichMessage"
-
-    chat_id: int | str
-    rich_message: dict[str, Any]
-    reply_markup: dict[str, Any] | None = None
-
-
-class _SendWidgetMethod(TelegramMethod[Any]):
-    __returning__: Any = Any
-    __api_method__: str = "sendWidget"
-
-    chat_id: int | str
-    widget_html: str
-    reply_markup: dict[str, Any] | None = None
 
 
 def _create_button_payload(
@@ -72,41 +58,72 @@ def _build_create_app_keyboard() -> InlineKeyboardMarkup | None:
     )
 
 
-async def _send_rich_payload(
+async def _send_rich_or_html(
     chat_id: int,
-    rich_message_payload: dict[str, Any],
-    plain_fallback: str,
+    rich_html: str,
+    fallback_html: str | None = None,
     reply_markup: InlineKeyboardMarkup | None = None,
+    tag: str = "item",
 ) -> None:
     if not bot:
         return
 
-    markup_dict = (
-        reply_markup.model_dump(mode="json", exclude_none=True)
-        if reply_markup is not None
-        else None
-    )
-
     try:
-        method = _SendRichMessageMethod(
+        method_call = SendRichMessage(
             chat_id=chat_id,
-            rich_message=rich_message_payload,
-            reply_markup=markup_dict,
+            rich_message=InputRichMessage(html=rich_html),
+            reply_markup=reply_markup,
         )
-        await bot(method)
+        sent_msg = await bot(method_call)
+        sent_id = getattr(sent_msg, "message_id", None)
+        logger.info("RICH_SEND_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent_id)
         return
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("RICH_SEND_ERR | tag=%s chat_id=%s reason=%r", tag, chat_id, exc)
 
     try:
-        await bot.send_message(
+        sent = await bot.send_message(
             chat_id=chat_id,
-            text=plain_fallback,
+            text=fallback_html if fallback_html is not None else rich_html,
             parse_mode="HTML",
             reply_markup=reply_markup,
         )
-    except Exception:
-        pass
+        logger.info("HTML_FALLBACK_OK | tag=%s chat_id=%s sent_msg_id=%s", tag, chat_id, sent.message_id)
+    except Exception as exc:
+        logger.warning("HTML_FALLBACK_ERR | tag=%s chat_id=%s reason=%r", tag, chat_id, exc)
+
+
+def _render_html_table(
+    caption: str,
+    headers: list[str],
+    rows: list[list[str]],
+    alignments: list[str] | None = None,
+    bordered: bool = True,
+    striped: bool = True,
+) -> str:
+    aligns = alignments or ["left"] * len(headers)
+    b_attr = ' bordered="true"' if bordered else ""
+    s_attr = ' striped="true"' if striped else ""
+
+    header_cells = "".join(
+        f'<th align="{aligns[idx] if idx < len(aligns) else "left"}">{html.escape(col)}</th>'
+        for idx, col in enumerate(headers)
+    )
+    body_rows: list[str] = []
+    for row in rows:
+        cells = "".join(
+            f'<td align="{aligns[idx] if idx < len(aligns) else "left"}">{html.escape(val)}</td>'
+            for idx, val in enumerate(row)
+        )
+        body_rows.append(f"<tr>{cells}</tr>")
+
+    return (
+        f"<table{b_attr}{s_attr}>"
+        f"<caption>{html.escape(caption)}</caption>"
+        f"<tr>{header_cells}</tr>"
+        f"{''.join(body_rows)}"
+        f"</table>"
+    )
 
 
 async def _send_welcome_widget_message(message: types.Message) -> None:
@@ -114,12 +131,6 @@ async def _send_welcome_widget_message(message: types.Message) -> None:
         return
 
     keyboard = _build_create_app_keyboard()
-    markup_dict = (
-        keyboard.model_dump(mode="json", exclude_none=True)
-        if keyboard is not None
-        else None
-    )
-
     plain_rules = (
         "<b>Правила розыгрыша</b>\n\n"
         "1. Ведущий создаёт розыгрыш, задаёт число участников, число кейсов, подарки и текст приглашения.\n"
@@ -131,21 +142,30 @@ async def _send_welcome_widget_message(message: types.Message) -> None:
 
     if bot:
         try:
-            widget_method = _SendWidgetMethod(
-                chat_id=message.chat.id,
-                widget_html=WELCOME_WIDGET_HTML,
-                reply_markup=markup_dict,
-            )
-            await bot(widget_method)
-            return
-        except Exception:
-            pass
+            from aiogram.methods import SendWidget
 
-    await _send_rich_payload(
+            markup_dict = (
+                keyboard.model_dump(mode="json", exclude_none=True)
+                if keyboard is not None
+                else None
+            )
+            await bot(
+                SendWidget(
+                    chat_id=message.chat.id,
+                    widget_html=WELCOME_WIDGET_HTML,
+                    reply_markup=markup_dict,
+                )
+            )
+            return
+        except Exception as exc:
+            logger.warning("WIDGET_SEND_ERR | chat_id=%s reason=%r", message.chat.id, exc)
+
+    await _send_rich_or_html(
         chat_id=message.chat.id,
-        rich_message_payload={"html": RULES_RICH_HTML},
-        plain_fallback=plain_rules,
+        rich_html=RULES_RICH_HTML,
+        fallback_html=plain_rules,
         reply_markup=keyboard,
+        tag="welcome_rules",
     )
 
 
@@ -209,31 +229,23 @@ async def send_organizer_invite(
             ]
         )
 
-    await _send_rich_payload(
+    await _send_rich_or_html(
         chat_id=organizer_telegram_id,
-        rich_message_payload={"html": rich_html},
-        plain_fallback=plain_text,
+        rich_html=rich_html,
+        fallback_html=plain_text,
         reply_markup=reply_markup,
+        tag="organizer_invite",
     )
 
 
-def _cell(text: str) -> dict[str, Any]:
-    return {
-        "type": "paragraph",
-        "text": [{"type": "text", "text": text}],
-    }
-
-
-def _build_finished_report_table_and_fallback(
+def _build_finished_report_html_and_fallback(
     host_name: str,
     participants: list[RoomParticipant],
     cases: list[RoomCase],
-) -> tuple[dict[str, Any], str]:
+) -> tuple[str, str]:
     cases_by_num = {c.case_number: c for c in cases}
 
-    table_rows: list[list[dict[str, Any]]] = [
-        [_cell("Участник"), _cell("Кейс"), _cell("Результат")]
-    ]
+    table_rows: list[list[str]] = []
     plain_lines: list[str] = [
         f"<b>Отчёт по розыгрышу</b> · Ведущий: <b>{html.escape(host_name)}</b>",
         "",
@@ -260,33 +272,21 @@ def _build_finished_report_table_and_fallback(
         else:
             outcome = "Не участвовал"
 
-        table_rows.append(
-            [_cell(member.display_name), _cell(case_label), _cell(outcome)]
-        )
+        table_rows.append([member.display_name, case_label, outcome])
         plain_lines.append(
             f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
         )
 
-    rich_blocks: list[dict[str, Any]] = [
-        {
-            "type": "section_heading",
-            "text": [{"type": "text", "text": "Отчёт по розыгрышу"}],
-        },
-        {
-            "type": "paragraph",
-            "text": [
-                {"type": "text", "text": "Ведущий: "},
-                {"type": "text", "text": host_name, "style": "bold"},
-            ],
-        },
-        {
-            "type": "table",
-            "is_compact": True,
-            "rows": table_rows,
-        },
-    ]
-
-    return {"blocks": rich_blocks}, "\n".join(plain_lines)
+    table_html = _render_html_table(
+        caption=f"Итоги · Ведущий: {host_name}",
+        headers=["Участник", "Кейс", "Результат"],
+        rows=table_rows,
+        alignments=["left", "center", "left"],
+        bordered=True,
+        striped=True,
+    )
+    rich_html = f"<h4>Отчёт по розыгрышу</h4>{table_html}"
+    return rich_html, "\n".join(plain_lines)
 
 
 async def send_finished_report_to_host(
@@ -297,11 +297,12 @@ async def send_finished_report_to_host(
 ) -> None:
     if not bot:
         return
-    report_payload, plain_report = _build_finished_report_table_and_fallback(
+    report_html, plain_report = _build_finished_report_html_and_fallback(
         host_name, participants, cases
     )
-    await _send_rich_payload(
+    await _send_rich_or_html(
         chat_id=organizer_telegram_id,
-        rich_message_payload=report_payload,
-        plain_fallback=plain_report,
+        rich_html=report_html,
+        fallback_html=plain_report,
+        tag="finished_report",
     )
