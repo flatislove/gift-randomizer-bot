@@ -62,9 +62,11 @@ async def lifespan(_: FastAPI):
                 url=f"{PUBLIC_BASE_URL}/webhook/telegram",
                 secret_token=WEBHOOK_SECRET,
             )
-    yield
-    if bot:
-        await bot.session.close()
+    try:
+        yield
+    finally:
+        if bot:
+            await bot.session.close()
 
 
 app = FastAPI(title="Gift Randomizer", lifespan=lifespan)

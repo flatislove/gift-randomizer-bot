@@ -1,10 +1,11 @@
 import html
 import logging
+import zlib
 from typing import Any
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.methods import SendRichMessage
+from aiogram.methods import SendRichMessage, TelegramMethod
 from aiogram.types import (
     BotCommand,
     InlineKeyboardButton,
@@ -21,6 +22,33 @@ logger = logging.getLogger("gift_randomizer.telegram")
 
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
+
+MAX_WIDGET_RAW_BYTES = 32768
+MAX_WIDGET_COMPRESSED_BYTES = 4096
+
+
+class _SendWidgetMethod(TelegramMethod[Any]):
+    __returning__: Any = Any
+    __api_method__: str = "sendWidget"
+
+    chat_id: int | str
+    html: str
+    caption: str | None = None
+    reply_markup: dict[str, Any] | None = None
+
+
+def _is_valid_widget_html(widget_html: str) -> tuple[bool, str]:
+    if not widget_html or not widget_html.strip():
+        return False, "empty_html"
+    if "\x00" in widget_html:
+        return False, "contains_nul_byte"
+    raw_bytes = widget_html.encode("utf-8")
+    if len(raw_bytes) > MAX_WIDGET_RAW_BYTES:
+        return False, f"raw_too_large:{len(raw_bytes)}"
+    compressed_len = len(zlib.compress(raw_bytes, 9))
+    if compressed_len > MAX_WIDGET_COMPRESSED_BYTES:
+        return False, f"compressed_too_large:{compressed_len}"
+    return True, f"ok:raw={len(raw_bytes)},zlib9={compressed_len}"
 
 
 def _create_button_payload(
@@ -140,25 +168,38 @@ async def _send_welcome_widget_message(message: types.Message) -> None:
         "5. После завершения все участники видят итоги, ведущий получает отчёт в личку, а комната удаляется из базы."
     )
 
-    if bot:
+    valid_widget, size_info = _is_valid_widget_html(WELCOME_WIDGET_HTML)
+    if bot and valid_widget:
         try:
-            from aiogram.methods import SendWidget
-
             markup_dict = (
                 keyboard.model_dump(mode="json", exclude_none=True)
                 if keyboard is not None
                 else None
             )
-            await bot(
-                SendWidget(
+            sent_widget = await bot(
+                _SendWidgetMethod(
                     chat_id=message.chat.id,
-                    widget_html=WELCOME_WIDGET_HTML,
+                    html=WELCOME_WIDGET_HTML,
+                    caption="Gift Randomizer — правила розыгрыша",
                     reply_markup=markup_dict,
                 )
             )
+            logger.info(
+                "WIDGET_SEND_OK | chat_id=%s sent_msg_id=%s %s",
+                message.chat.id,
+                getattr(sent_widget, "message_id", None),
+                size_info,
+            )
             return
         except Exception as exc:
-            logger.warning("WIDGET_SEND_ERR | chat_id=%s reason=%r", message.chat.id, exc)
+            logger.warning(
+                "WIDGET_SEND_ERR | chat_id=%s %s reason=%r",
+                message.chat.id,
+                size_info,
+                exc,
+            )
+    elif bot:
+        logger.warning("WIDGET_SKIPPED | chat_id=%s reason=%s", message.chat.id, size_info)
 
     await _send_rich_or_html(
         chat_id=message.chat.id,

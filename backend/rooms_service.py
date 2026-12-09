@@ -1,3 +1,4 @@
+import logging
 import random
 from datetime import datetime, timezone
 from typing import Any
@@ -9,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db import Room, RoomCase, RoomParticipant
 from backend.security import generate_room_code, generate_secret_password, hash_password, verify_password
 from backend.telegram_service import send_finished_report_to_host, send_organizer_invite
+
+logger = logging.getLogger("gift_randomizer.rooms")
 
 
 async def _load_room_bundle(
@@ -118,6 +121,22 @@ async def delete_room_from_db(session: AsyncSession, room_code: str) -> None:
     await session.execute(delete(Room).where(Room.id == room_code))
 
 
+async def _safe_send_finished_report(
+    organizer_telegram_id: int,
+    host_name: str,
+    participants: list[RoomParticipant],
+    cases: list[RoomCase],
+) -> None:
+    try:
+        await send_finished_report_to_host(organizer_telegram_id, host_name, participants, cases)
+    except Exception as exc:
+        logger.warning(
+            "FINISHED_REPORT_SEND_ERR | host_id=%s reason=%r",
+            organizer_telegram_id,
+            exc,
+        )
+
+
 async def create_room_service(
     session: AsyncSession,
     organizer_id: int,
@@ -175,13 +194,21 @@ async def create_room_service(
     session.add_all(case_rows)
 
     await session.commit()
-    await send_organizer_invite(
-        organizer_id,
-        organizer_name,
-        room_code,
-        generated_password,
-        invite_message,
-    )
+    try:
+        await send_organizer_invite(
+            organizer_id,
+            organizer_name,
+            room_code,
+            generated_password,
+            invite_message,
+        )
+    except Exception as exc:
+        logger.warning(
+            "ORGANIZER_INVITE_SEND_ERR | room=%s host_id=%s reason=%r",
+            room_code,
+            organizer_id,
+            exc,
+        )
 
     loaded_room, participants, cases = await _load_room_bundle(session, room_code)
     return serialize_room(loaded_room, participants, cases, organizer_id)
@@ -290,6 +317,8 @@ async def remove_participant_service(
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != actor_telegram_id:
         raise HTTPException(status_code=403, detail="Исключать участников может только ведущий")
+    if target_telegram_id == room.creator_telegram_id:
+        raise HTTPException(status_code=400, detail="Ведущий не может исключить себя из комнаты")
 
     participants_res = await session.execute(
         select(RoomParticipant)
@@ -329,9 +358,9 @@ async def remove_participant_service(
         host_member = next((p for p in participants if p.telegram_id == room.creator_telegram_id), None)
         host_name = host_member.display_name if host_member else "Ведущий"
         payload = serialize_room(room, remaining, all_cases, actor_telegram_id)
-        await send_finished_report_to_host(room.creator_telegram_id, host_name, remaining, all_cases)
         await delete_room_from_db(session, code)
         await session.commit()
+        await _safe_send_finished_report(room.creator_telegram_id, host_name, remaining, all_cases)
         return payload
 
     await session.commit()
@@ -437,13 +466,15 @@ async def pick_case_service(
     if is_finished:
         host_member = next((p for p in updated_participants if p.telegram_id == room.creator_telegram_id), None)
         host_name = host_member.display_name if host_member else "Ведущий"
-        await send_finished_report_to_host(
+        await delete_room_from_db(session, code)
+        await session.commit()
+        await _safe_send_finished_report(
             room.creator_telegram_id,
             host_name,
             updated_participants,
             updated_cases,
         )
-        await delete_room_from_db(session, code)
+        return response_payload
 
     await session.commit()
     return response_payload
