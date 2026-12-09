@@ -40,12 +40,12 @@ const ROOM_UNAVAILABLE_MESSAGE = "Комната не найдена, либо �
 
 function formatRoomStatusBadge(status: RoomState["status"]): string {
   if (status === "lobby") {
-    return "Розыгрыш · Ожидание старта";
+    return "Ожидание старта";
   }
   if (status === "active") {
-    return "Розыгрыш · Идёт розыгрыш";
+    return "Идёт розыгрыш";
   }
-  return "Розыгрыш · Завершён";
+  return "Розыгрыш завершён";
 }
 
 export default function App() {
