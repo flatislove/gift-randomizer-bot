@@ -59,10 +59,35 @@ body {
   color: var(--tg-theme-hint-color, #94a3b8);
 }
 
-.choice-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+.home-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.btn-join-hero {
+  width: 100%;
+  padding: 18px 20px;
+  font-size: 17px;
+  border-radius: 14px;
+}
+
+.home-create-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+  border-top: 1px solid #334155;
+}
+
+.btn-create-small {
+  border: 1px solid #475569;
+  border-radius: 9px;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--tg-theme-hint-color, #94a3b8);
+  cursor: pointer;
 }
 
 .input-group {
@@ -185,7 +210,8 @@ textarea {
 .turn-tag,
 .now-tag,
 .picked-tag,
-.wait-tag {
+.wait-tag,
+.org-tag {
   font-size: 12px;
   font-weight: 600;
   padding: 4px 10px;
@@ -197,6 +223,11 @@ textarea {
 .now-tag {
   background: var(--tg-theme-button-color, #2563eb);
   color: var(--tg-theme-button-text-color, #ffffff);
+}
+
+.org-tag {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
 }
 
 .picked-tag {
@@ -284,7 +315,7 @@ textarea {
 }
 
 .case-desc {
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 12px;
   color: var(--tg-theme-hint-color, #cbd5e1);
 }

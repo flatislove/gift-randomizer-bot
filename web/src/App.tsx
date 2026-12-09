@@ -6,6 +6,7 @@ interface ParticipantItem {
   displayName: string;
   queueOrder: number;
   pickedCaseNumber: number | null;
+  isOrganizer: boolean;
 }
 
 interface CaseItem {
@@ -19,8 +20,8 @@ interface CaseItem {
 
 interface RoomState {
   roomId: string;
-  creatorTelegramId: number;
-  isCreator: boolean;
+  organizerTelegramId: number;
+  isOrganizer: boolean;
   isMember: boolean;
   maxParticipants: number;
   totalCases: number;
@@ -42,6 +43,9 @@ declare global {
     Telegram?: {
       WebApp?: {
         initData?: string;
+        initDataUnsafe?: {
+          start_param?: string;
+        };
         ready?: () => void;
         expand?: () => void;
       };
@@ -94,6 +98,17 @@ export default function App() {
   useEffect(() => {
     window.Telegram?.WebApp?.ready?.();
     window.Telegram?.WebApp?.expand?.();
+
+    const params = new URLSearchParams(window.location.search);
+    const roomParam = params.get("room");
+    const pwdParam = params.get("pwd");
+    if (roomParam) {
+      setJoinCode(roomParam.toUpperCase());
+      setMode("join");
+    }
+    if (pwdParam) {
+      setJoinPassword(pwdParam);
+    }
   }, []);
 
   useEffect(() => {
@@ -199,7 +214,7 @@ export default function App() {
   };
 
   const handleMoveParticipant = async (index: number, delta: -1 | 1) => {
-    if (!room || !room.isCreator || room.status !== "lobby") {
+    if (!room || !room.isOrganizer || room.status !== "lobby") {
       return;
     }
     const targetIndex = index + delta;
@@ -236,7 +251,7 @@ export default function App() {
   };
 
   const handleStartRaffle = async () => {
-    if (!room || !room.isCreator || loading) {
+    if (!room || !room.isOrganizer || loading) {
       return;
     }
     setLoading(true);
@@ -315,22 +330,12 @@ export default function App() {
       {mode === "home" && (
         <section className="panel choice-panel">
           <p className="panel-note">
-            Создайте комнату с паролем или присоединитесь к существующей. Правило игры: 1 участник — 1 кейс.
+            Войдите в комнату по коду и паролю или создайте свой розыгрыш. Правило: 1 участник — 1 кейс.
           </p>
-          <div className="choice-actions">
+          <div className="home-stack">
             <button
               type="button"
-              className="btn-primary"
-              onClick={() => {
-                setErrorText("");
-                setMode("create");
-              }}
-            >
-              Создать
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
+              className="btn-primary btn-join-hero"
               onClick={() => {
                 setErrorText("");
                 setMode("join");
@@ -338,6 +343,18 @@ export default function App() {
             >
               Присоединиться
             </button>
+            <div className="home-create-footer">
+              <button
+                type="button"
+                className="btn-create-small"
+                onClick={() => {
+                  setErrorText("");
+                  setMode("create");
+                }}
+              >
+                Создать
+              </button>
+            </div>
           </div>
         </section>
       )}
@@ -496,11 +513,11 @@ export default function App() {
                 </span>
               </div>
               <p className="panel-note">
-                Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+                Организатор: ID {room.organizerTelegramId} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
             </div>
 
-            {room.isCreator && room.status === "lobby" && (
+            {room.isOrganizer && room.status === "lobby" && (
               <button
                 type="button"
                 className="btn-primary"
@@ -591,6 +608,7 @@ export default function App() {
                       <strong>#{idx + 1}</strong>
                       <span>{member.displayName}</span>
                       <code>{member.telegramId}</code>
+                      {member.isOrganizer && <span className="org-tag">Организатор</span>}
                     </div>
 
                     <div className="queue-right">
@@ -602,7 +620,7 @@ export default function App() {
                         <span className="wait-tag">Ждёт</span>
                       )}
 
-                      {room.isCreator && room.status === "lobby" && (
+                      {room.isOrganizer && room.status === "lobby" && (
                         <div className="order-controls">
                           <button
                             type="button"

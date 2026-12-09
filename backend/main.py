@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db import Room, RoomCase, RoomParticipant, get_session, init_db
@@ -71,6 +71,50 @@ def _verify_password(password: str, password_hash: str) -> bool:
 def _generate_room_code() -> str:
     alphabet = string.ascii_uppercase + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(6))
+
+
+def _build_room_webapp_url(room_code: str, password: str) -> str | None:
+    if not PUBLIC_BASE_URL:
+        return None
+    query = urllib.parse.urlencode({"room": room_code, "pwd": password})
+    return f"{PUBLIC_BASE_URL}/?{query}"
+
+
+async def _send_organizer_invite(
+    organizer_telegram_id: int,
+    room_code: str,
+    password: str,
+) -> None:
+    if not bot:
+        return
+    webapp_url = _build_room_webapp_url(room_code, password)
+    text = (
+        f"Розыгрыш создан.\n"
+        f"Код комнаты: <code>{room_code}</code>\n"
+        f"Пароль: <code>{password}</code>"
+    )
+    reply_markup = None
+    if webapp_url:
+        reply_markup = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Войти в комнату",
+                        web_app=WebAppInfo(url=webapp_url),
+                    )
+                ]
+            ]
+        )
+    try:
+        await bot.send_message(
+            chat_id=organizer_telegram_id,
+            text=text,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+    except Exception:
+        # Не срываем создание комнаты, если пользователь ещё не открывал диалог с ботом
+        pass
 
 
 def verify_telegram_init_data(init_data: str | None) -> dict[str, Any]:
@@ -142,6 +186,7 @@ def serialize_room(
             "displayName": p.display_name,
             "queueOrder": p.queue_order,
             "pickedCaseNumber": p.picked_case_number,
+            "isOrganizer": p.telegram_id == room.creator_telegram_id,
         }
         for p in participants
     ]
@@ -186,8 +231,8 @@ def serialize_room(
 
     return {
         "roomId": room.id,
-        "creatorTelegramId": room.creator_telegram_id,
-        "isCreator": room.creator_telegram_id == viewer_telegram_id,
+        "organizerTelegramId": room.creator_telegram_id,
+        "isOrganizer": room.creator_telegram_id == viewer_telegram_id,
         "isMember": is_member,
         "maxParticipants": room.max_participants,
         "totalCases": room.total_cases,
@@ -265,7 +310,7 @@ async def create_room(
     x_telegram_init_data: str | None = Header(default=None),
 ):
     tg_user = verify_telegram_init_data(x_telegram_init_data)
-    creator_id = tg_user["telegram_id"]
+    organizer_id = tg_user["telegram_id"]
 
     cleaned_prizes = [
         {"title": p.title.strip(), "description": p.description.strip()}
@@ -285,7 +330,7 @@ async def create_room(
     room = Room(
         id=room_code,
         password_hash=_hash_password(body.password),
-        creator_telegram_id=creator_id,
+        creator_telegram_id=organizer_id,
         max_participants=body.max_participants,
         total_cases=body.total_cases,
         status="lobby",
@@ -293,14 +338,14 @@ async def create_room(
     )
     session.add(room)
 
-    creator_participant = RoomParticipant(
+    organizer_participant = RoomParticipant(
         room_id=room_code,
-        telegram_id=creator_id,
+        telegram_id=organizer_id,
         display_name=tg_user["display_name"],
         queue_order=0,
         picked_case_number=None,
     )
-    session.add(creator_participant)
+    session.add(organizer_participant)
 
     slots: list[dict[str, Any] | None] = list(cleaned_prizes) + [None] * (
         body.total_cases - len(cleaned_prizes)
@@ -321,8 +366,10 @@ async def create_room(
     session.add_all(case_rows)
 
     await session.commit()
+    await _send_organizer_invite(organizer_id, room_code, body.password)
+
     room, participants, cases = await _load_room_bundle(session, room_code)
-    return serialize_room(room, participants, cases, creator_id)
+    return serialize_room(room, participants, cases, organizer_id)
 
 
 @app.post("/api/rooms/join")
@@ -398,7 +445,7 @@ async def reorder_queue(
     if not room:
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != tg_user["telegram_id"]:
-        raise HTTPException(status_code=403, detail="Менять очередь может только создатель комнаты")
+        raise HTTPException(status_code=403, detail="Менять очередь может только организатор")
     if room.status != "lobby":
         raise HTTPException(status_code=400, detail="Изменить очередь можно только до старта розыгрыша")
 
@@ -433,7 +480,7 @@ async def start_room(
     if not room:
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != tg_user["telegram_id"]:
-        raise HTTPException(status_code=403, detail="Запустить розыгрыш может только создатель комнаты")
+        raise HTTPException(status_code=403, detail="Запустить розыгрыш может только организатор")
     if room.status != "lobby":
         raise HTTPException(status_code=400, detail="Розыгрыш уже запущен или завершён")
 
@@ -487,7 +534,7 @@ async def pick_case(
     if current_participant.telegram_id != telegram_id:
         raise HTTPException(
             status_code=403,
-            detail=f"Сейчас ход участника с Telegram ID {current_participant.telegram_id}",
+            detail=f"Ход вне очереди запрещён: сейчас ходит {current_participant.displayName} (ID {current_participant.telegram_id})",
         )
     if current_participant.picked_case_number is not None:
         raise HTTPException(status_code=400, detail="Этот участник уже открыл свой кейс")
@@ -531,7 +578,7 @@ async def delete_room(
     if not room:
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != tg_user["telegram_id"]:
-        raise HTTPException(status_code=403, detail="Удалить комнату может только создатель")
+        raise HTTPException(status_code=403, detail="Удалить комнату может только организатор")
 
     await session.execute(delete(Room).where(Room.id == code))
     await session.commit()
