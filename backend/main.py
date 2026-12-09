@@ -1,156 +1,554 @@
+import hashlib
+import hmac
+import json
 import os
 import random
+import secrets
+import string
+import urllib.parse
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from aiogram import Bot, Dispatcher, F, Router
-from aiogram.filters import Command
-from aiogram.types import Message, Update
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse
+from aiogram import Bot, Dispatcher, types
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "change-me-secret")
-PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
+from backend.db import Room, RoomCase, RoomParticipant, get_session, init_db
 
-bot = Bot(token=BOT_TOKEN)
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+PASSWORD_SALT = os.getenv("PASSWORD_SALT", "").strip() or BOT_TOKEN or "gift-randomizer-salt"
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+WEB_DIST_DIR = BASE_DIR / "web" / "dist"
+
+bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
-router = Router()
-dp.include_router(router)
-
-gift_queue: list[dict[str, Any]] = []
-drawn_history: list[dict[str, Any]] = []
-next_entry_id = 1
 
 
-class GiftEntryOut(BaseModel):
-    id: int
-    label: str
-    author: str
+class PrizeInput(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=1000)
 
 
-class GiftBoardStateOut(BaseModel):
-    botName: str
-    queue: list[GiftEntryOut]
-    drawn: list[GiftEntryOut]
-    queueLength: int
-    drawnCount: int
+class CreateRoomRequest(BaseModel):
+    room_code: str | None = Field(default=None, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+    max_participants: int = Field(ge=1, le=100)
+    total_cases: int = Field(ge=1, le=100)
+    prizes: list[PrizeInput] = Field(default_factory=list)
 
 
-@router.message(Command("join"))
-async def handle_join(message: Message) -> None:
-    global next_entry_id
-    gift_label = (message.text or "").removeprefix("/join").strip()
-    author_name = (
-        message.from_user.username
-        if message.from_user and message.from_user.username
-        else (message.from_user.first_name if message.from_user else "guest")
+class JoinRoomRequest(BaseModel):
+    room_code: str = Field(min_length=1, max_length=32)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class ReorderQueueRequest(BaseModel):
+    ordered_telegram_ids: list[int] = Field(min_length=1)
+
+
+class PickCaseRequest(BaseModel):
+    case_number: int = Field(ge=1)
+
+
+def _hash_password(password: str) -> str:
+    return hashlib.sha256(f"{PASSWORD_SALT}:{password}".encode("utf-8")).hexdigest()
+
+
+def _verify_password(password: str, password_hash: str) -> bool:
+    return hmac.compare_digest(_hash_password(password), password_hash)
+
+
+def _generate_room_code() -> str:
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(6))
+
+
+def verify_telegram_init_data(init_data: str | None) -> dict[str, Any]:
+    if not init_data:
+        raise HTTPException(status_code=401, detail="Откройте приложение в Telegram (нет initData)")
+    if not BOT_TOKEN:
+        raise HTTPException(status_code=500, detail="BOT_TOKEN не настроен")
+
+    parsed = dict(urllib.parse.parse_qsl(init_data, strict_parsing=False))
+    received_hash = parsed.pop("hash", None)
+    if not received_hash:
+        raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
+
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+    calculated_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    if not hmac.compare_digest(calculated_hash, received_hash):
+        raise HTTPException(status_code=401, detail="Неверная подпись Telegram initData")
+
+    user_raw = parsed.get("user")
+    if not user_raw:
+        raise HTTPException(status_code=401, detail="В initData отсутствуют данные пользователя")
+
+    user = json.loads(user_raw)
+    telegram_id = int(user["id"])
+    display_name = (
+        " ".join(
+            part for part in [user.get("first_name", ""), user.get("last_name", "")] if part
+        ).strip()
+        or f"ID {telegram_id}"
     )
-    entry_label = gift_label if gift_label else f"Подарок от @{author_name}"
+    return {"telegram_id": telegram_id, "display_name": display_name}
 
-    entry = {
-        "id": next_entry_id,
-        "label": entry_label,
-        "author": author_name,
-    }
-    next_entry_id += 1
-    gift_queue.append(entry)
-    await message.answer(
-        f"Gift Randomizer Bot: добавлено #{entry['id']} — «{entry['label']}». В очереди: {len(gift_queue)}"
+
+async def _load_room_bundle(
+    session: AsyncSession,
+    room_id: str,
+) -> tuple[Room, list[RoomParticipant], list[RoomCase]]:
+    room = await session.get(Room, room_id)
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+
+    participants_res = await session.execute(
+        select(RoomParticipant)
+        .where(RoomParticipant.room_id == room_id)
+        .order_by(RoomParticipant.queue_order.asc(), RoomParticipant.id.asc())
     )
+    participants = list(participants_res.scalars().all())
 
-
-@router.message(Command("draw"))
-async def handle_draw(message: Message) -> None:
-    if not gift_queue:
-        await message.answer("Очередь подарков пуста. Добавьте участника через /join <подарок>.")
-        return
-
-    picked_index = random.randrange(len(gift_queue))
-    picked = gift_queue.pop(picked_index)
-    drawn_history.append(picked)
-    await message.answer(
-        f"Выпало #{picked['id']}: «{picked['label']}» (автор @{picked['author']}). Осталось в очереди: {len(gift_queue)}"
+    cases_res = await session.execute(
+        select(RoomCase)
+        .where(RoomCase.room_id == room_id)
+        .order_by(RoomCase.case_number.asc())
     )
+    cases = list(cases_res.scalars().all())
+    return room, participants, cases
 
 
-@router.message(Command("list"))
-async def handle_list(message: Message) -> None:
-    if not gift_queue:
-        await message.answer("Очередь подарков пуста.")
-        return
-
-    lines = [
-        f"{idx + 1}. [#{item['id']}] {item['label']} (@{item['author']})"
-        for idx, item in enumerate(gift_queue)
+def serialize_room(
+    room: Room,
+    participants: list[RoomParticipant],
+    cases: list[RoomCase],
+    viewer_telegram_id: int,
+) -> dict[str, Any]:
+    queue_items = [
+        {
+            "telegramId": p.telegram_id,
+            "displayName": p.display_name,
+            "queueOrder": p.queue_order,
+            "pickedCaseNumber": p.picked_case_number,
+        }
+        for p in participants
     ]
-    await message.answer("\n".join(lines))
+
+    current_player = (
+        queue_items[room.current_turn_index]
+        if room.status == "active" and 0 <= room.current_turn_index < len(queue_items)
+        else None
+    )
+
+    serialized_cases = []
+    for c in cases:
+        if c.is_opened:
+            serialized_cases.append(
+                {
+                    "caseNumber": c.case_number,
+                    "isOpened": True,
+                    "hasPrize": c.has_prize,
+                    "prizeTitle": c.prize_title,
+                    "prizeDescription": c.prize_description,
+                    "openedByTelegramId": c.opened_by_telegram_id,
+                }
+            )
+        else:
+            serialized_cases.append(
+                {
+                    "caseNumber": c.case_number,
+                    "isOpened": False,
+                    "hasPrize": None,
+                    "prizeTitle": None,
+                    "prizeDescription": None,
+                    "openedByTelegramId": None,
+                }
+            )
+
+    is_member = any(p.telegram_id == viewer_telegram_id for p in participants)
+    can_pick = bool(
+        room.status == "active"
+        and current_player is not None
+        and current_player["telegramId"] == viewer_telegram_id
+    )
+
+    return {
+        "roomId": room.id,
+        "creatorTelegramId": room.creator_telegram_id,
+        "isCreator": room.creator_telegram_id == viewer_telegram_id,
+        "isMember": is_member,
+        "maxParticipants": room.max_participants,
+        "totalCases": room.total_cases,
+        "status": room.status,
+        "currentTurnIndex": room.current_turn_index,
+        "currentPlayer": current_player,
+        "canPick": can_pick,
+        "participants": queue_items,
+        "cases": serialized_cases,
+    }
 
 
-@router.message(Command("reset"))
-async def handle_reset(message: Message) -> None:
-    gift_queue.clear()
-    drawn_history.clear()
-    await message.answer("Очередь и история розыгрыша Gift Randomizer Bot очищены.")
-
-
-@router.message(F.text)
-async def handle_help(message: Message) -> None:
-    await message.answer("Gift Randomizer Bot: /join <подарок>, /draw, /list, /reset")
+@dp.message()
+async def handle_bot_message(message: types.Message) -> None:
+    user_id = message.from_user.id if message.from_user else 0
+    if PUBLIC_BASE_URL:
+        keyboard = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Открыть розыгрыш",
+                        web_app=WebAppInfo(url=PUBLIC_BASE_URL),
+                    )
+                ]
+            ]
+        )
+        await message.answer(
+            f"Ваш Telegram ID: <code>{user_id}</code>",
+            parse_mode="HTML",
+            reply_markup=keyboard,
+        )
+    else:
+        await message.answer(
+            f"Ваш Telegram ID: <code>{user_id}</code>",
+            parse_mode="HTML",
+        )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    if PUBLIC_BASE_URL:
+    await init_db()
+    if bot and PUBLIC_BASE_URL and WEBHOOK_SECRET:
         await bot.set_webhook(
             url=f"{PUBLIC_BASE_URL}/webhook/telegram",
             secret_token=WEBHOOK_SECRET,
-            drop_pending_updates=True,
         )
     yield
-    await bot.session.close()
+    if bot:
+        await bot.session.close()
 
 
-app = FastAPI(lifespan=lifespan)
-
-
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+app = FastAPI(title="Gift Randomizer", lifespan=lifespan)
 
 
 @app.post("/webhook/telegram")
-async def telegram_webhook(request: Request) -> dict[str, bool]:
-    header_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-    if header_secret != WEBHOOK_SECRET:
-        return {"ok": False}
+async def telegram_webhook(
+    request: Request,
+    x_telegram_bot_api_secret_token: str | None = Header(default=None),
+):
+    if not bot:
+        raise HTTPException(status_code=503, detail="Bot not configured")
+    if WEBHOOK_SECRET and x_telegram_bot_api_secret_token != WEBHOOK_SECRET:
+        raise HTTPException(status_code=403, detail="Invalid webhook secret")
 
     payload = await request.json()
     update = Update.model_validate(payload, context={"bot": bot})
     await dp.feed_update(bot, update)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/rooms")
+async def create_room(
+    body: CreateRoomRequest,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    creator_id = tg_user["telegram_id"]
+
+    cleaned_prizes = [
+        {"title": p.title.strip(), "description": p.description.strip()}
+        for p in body.prizes
+        if p.title.strip()
+    ]
+    if len(cleaned_prizes) > body.total_cases:
+        raise HTTPException(status_code=400, detail="Подарков не может быть больше числа кейсов")
+    if body.max_participants > body.total_cases:
+        raise HTTPException(status_code=400, detail="Лимит участников не может превышать число кейсов")
+
+    room_code = (body.room_code or "").strip().upper() or _generate_room_code()
+    existing = await session.get(Room, room_code)
+    if existing:
+        raise HTTPException(status_code=409, detail="Комната с таким кодом уже существует")
+
+    room = Room(
+        id=room_code,
+        password_hash=_hash_password(body.password),
+        creator_telegram_id=creator_id,
+        max_participants=body.max_participants,
+        total_cases=body.total_cases,
+        status="lobby",
+        current_turn_index=0,
+    )
+    session.add(room)
+
+    creator_participant = RoomParticipant(
+        room_id=room_code,
+        telegram_id=creator_id,
+        display_name=tg_user["display_name"],
+        queue_order=0,
+        picked_case_number=None,
+    )
+    session.add(creator_participant)
+
+    slots: list[dict[str, Any] | None] = list(cleaned_prizes) + [None] * (
+        body.total_cases - len(cleaned_prizes)
+    )
+    random.shuffle(slots)
+
+    case_rows = [
+        RoomCase(
+            room_id=room_code,
+            case_number=idx + 1,
+            has_prize=slot is not None,
+            prize_title=slot["title"] if slot else None,
+            prize_description=slot["description"] if slot else None,
+            is_opened=False,
+        )
+        for idx, slot in enumerate(slots)
+    ]
+    session.add_all(case_rows)
+
+    await session.commit()
+    room, participants, cases = await _load_room_bundle(session, room_code)
+    return serialize_room(room, participants, cases, creator_id)
+
+
+@app.post("/api/rooms/join")
+async def join_room(
+    body: JoinRoomRequest,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    telegram_id = tg_user["telegram_id"]
+    room_code = body.room_code.strip().upper()
+
+    stmt = select(Room).where(Room.id == room_code).with_for_update()
+    room = (await session.execute(stmt)).scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if not _verify_password(body.password, room.password_hash):
+        raise HTTPException(status_code=403, detail="Неверный пароль комнаты")
+
+    participants_res = await session.execute(
+        select(RoomParticipant)
+        .where(RoomParticipant.room_id == room_code)
+        .order_by(RoomParticipant.queue_order.asc(), RoomParticipant.id.asc())
+    )
+    participants = list(participants_res.scalars().all())
+
+    already_in = any(p.telegram_id == telegram_id for p in participants)
+    if not already_in:
+        if room.status != "lobby":
+            raise HTTPException(status_code=400, detail="Розыгрыш уже начат или завершён")
+        if len(participants) >= room.max_participants:
+            raise HTTPException(status_code=400, detail="Достигнут лимит участников в комнате")
+
+        next_order = max((p.queue_order for p in participants), default=-1) + 1
+        session.add(
+            RoomParticipant(
+                room_id=room_code,
+                telegram_id=telegram_id,
+                display_name=tg_user["display_name"],
+                queue_order=next_order,
+                picked_case_number=None,
+            )
+        )
+        await session.commit()
+
+    room, participants, cases = await _load_room_bundle(session, room_code)
+    return serialize_room(room, participants, cases, telegram_id)
+
+
+@app.get("/api/rooms/{room_code}")
+async def get_room(
+    room_code: str,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    room, participants, cases = await _load_room_bundle(session, room_code.strip().upper())
+    return serialize_room(room, participants, cases, tg_user["telegram_id"])
+
+
+@app.post("/api/rooms/{room_code}/queue")
+async def reorder_queue(
+    room_code: str,
+    body: ReorderQueueRequest,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    code = room_code.strip().upper()
+
+    stmt = select(Room).where(Room.id == code).with_for_update()
+    room = (await session.execute(stmt)).scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if room.creator_telegram_id != tg_user["telegram_id"]:
+        raise HTTPException(status_code=403, detail="Менять очередь может только создатель комнаты")
+    if room.status != "lobby":
+        raise HTTPException(status_code=400, detail="Изменить очередь можно только до старта розыгрыша")
+
+    participants_res = await session.execute(
+        select(RoomParticipant).where(RoomParticipant.room_id == code)
+    )
+    participants = list(participants_res.scalars().all())
+    by_tg_id = {p.telegram_id: p for p in participants}
+
+    if len(body.ordered_telegram_ids) != len(participants) or set(body.ordered_telegram_ids) != set(by_tg_id.keys()):
+        raise HTTPException(status_code=400, detail="Список очереди должен содержать всех участников комнаты")
+
+    for index, tg_id in enumerate(body.ordered_telegram_ids):
+        by_tg_id[tg_id].queue_order = index
+
+    await session.commit()
+    room, participants, cases = await _load_room_bundle(session, code)
+    return serialize_room(room, participants, cases, tg_user["telegram_id"])
+
+
+@app.post("/api/rooms/{room_code}/start")
+async def start_room(
+    room_code: str,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    code = room_code.strip().upper()
+
+    stmt = select(Room).where(Room.id == code).with_for_update()
+    room = (await session.execute(stmt)).scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if room.creator_telegram_id != tg_user["telegram_id"]:
+        raise HTTPException(status_code=403, detail="Запустить розыгрыш может только создатель комнаты")
+    if room.status != "lobby":
+        raise HTTPException(status_code=400, detail="Розыгрыш уже запущен или завершён")
+
+    participants_res = await session.execute(
+        select(RoomParticipant).where(RoomParticipant.room_id == code)
+    )
+    participants = list(participants_res.scalars().all())
+    if not participants:
+        raise HTTPException(status_code=400, detail="В комнате нет участников")
+    if len(participants) > room.total_cases:
+        raise HTTPException(status_code=400, detail="Участников больше, чем кейсов")
+
+    room.status = "active"
+    room.current_turn_index = 0
+    await session.commit()
+
+    room, participants, cases = await _load_room_bundle(session, code)
+    return serialize_room(room, participants, cases, tg_user["telegram_id"])
+
+
+@app.post("/api/rooms/{room_code}/pick")
+async def pick_case(
+    room_code: str,
+    body: PickCaseRequest,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    telegram_id = tg_user["telegram_id"]
+    code = room_code.strip().upper()
+
+    stmt = select(Room).where(Room.id == code).with_for_update()
+    room = (await session.execute(stmt)).scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if room.status != "active":
+        raise HTTPException(status_code=400, detail="Розыгрыш не активен")
+
+    participants_res = await session.execute(
+        select(RoomParticipant)
+        .where(RoomParticipant.room_id == code)
+        .order_by(RoomParticipant.queue_order.asc(), RoomParticipant.id.asc())
+    )
+    participants = list(participants_res.scalars().all())
+    if room.current_turn_index >= len(participants):
+        room.status = "finished"
+        await session.commit()
+        raise HTTPException(status_code=400, detail="Очередь участников завершена")
+
+    current_participant = participants[room.current_turn_index]
+    if current_participant.telegram_id != telegram_id:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Сейчас ход участника с Telegram ID {current_participant.telegram_id}",
+        )
+    if current_participant.picked_case_number is not None:
+        raise HTTPException(status_code=400, detail="Этот участник уже открыл свой кейс")
+
+    case_stmt = (
+        select(RoomCase)
+        .where(RoomCase.room_id == code, RoomCase.case_number == body.case_number)
+        .with_for_update()
+    )
+    target_case = (await session.execute(case_stmt)).scalar_one_or_none()
+    if not target_case:
+        raise HTTPException(status_code=404, detail="Кейс не найден")
+    if target_case.is_opened:
+        raise HTTPException(status_code=400, detail="Кейс уже открыт")
+
+    now = datetime.now(timezone.utc)
+    target_case.is_opened = True
+    target_case.opened_by_telegram_id = telegram_id
+    target_case.opened_at = now
+    current_participant.picked_case_number = body.case_number
+
+    next_index = room.current_turn_index + 1
+    room.current_turn_index = next_index
+    if next_index >= len(participants):
+        room.status = "finished"
+
+    await session.commit()
+    room, participants, cases = await _load_room_bundle(session, code)
+    return serialize_room(room, participants, cases, telegram_id)
+
+
+@app.delete("/api/rooms/{room_code}")
+async def delete_room(
+    room_code: str,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    code = room_code.strip().upper()
+    room = await session.get(Room, code)
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if room.creator_telegram_id != tg_user["telegram_id"]:
+        raise HTTPException(status_code=403, detail="Удалить комнату может только создатель")
+
+    await session.execute(delete(Room).where(Room.id == code))
+    await session.commit()
     return {"ok": True}
 
 
-@app.get("/api/state", response_model=GiftBoardStateOut)
-async def get_state() -> GiftBoardStateOut:
-    return GiftBoardStateOut(
-        botName="Gift Randomizer Bot",
-        queue=[GiftEntryOut(**item) for item in gift_queue],
-        drawn=[GiftEntryOut(**item) for item in drawn_history],
-        queueLength=len(gift_queue),
-        drawnCount=len(drawn_history),
-    )
-
-
-dist_dir = Path(__file__).resolve().parent.parent / "web" / "dist"
-if dist_dir.exists():
-    assets_dir = dist_dir / "assets"
+if WEB_DIST_DIR.exists():
+    assets_dir = WEB_DIST_DIR / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
 
-    @app.get("/{full_path:path}")
-    async def serve_spa(full_path: str) -> FileResponse:
-        return FileResponse(dist_dir / "index.html")
+
+@app.get("/{full_path:path}")
+async def serve_spa(full_path: str):
+    if full_path.startswith("api/") or full_path.startswith("webhook/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    index_file = WEB_DIST_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+    return JSONResponse({"status": "Frontend build not found"}, status_code=503)

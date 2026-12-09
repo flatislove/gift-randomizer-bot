@@ -1,149 +1,635 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import "./styles.css";
 
-interface GiftEntry {
-  id: number;
-  label: string;
-  author: string;
+interface ParticipantItem {
+  telegramId: number;
+  displayName: string;
+  queueOrder: number;
+  pickedCaseNumber: number | null;
 }
 
-interface GiftBoardState {
-  botName: string;
-  queue: GiftEntry[];
-  drawn: GiftEntry[];
-  queueLength: number;
-  drawnCount: number;
+interface CaseItem {
+  caseNumber: number;
+  isOpened: boolean;
+  hasPrize: boolean | null;
+  prizeTitle: string | null;
+  prizeDescription: string | null;
+  openedByTelegramId: number | null;
 }
 
-function drawGiftChart(
-  canvas: HTMLCanvasElement,
-  queueLength: number,
-  drawnCount: number
-): void {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return;
+interface RoomState {
+  roomId: string;
+  creatorTelegramId: number;
+  isCreator: boolean;
+  isMember: boolean;
+  maxParticipants: number;
+  totalCases: number;
+  status: "lobby" | "active" | "finished";
+  currentTurnIndex: number;
+  currentPlayer: ParticipantItem | null;
+  canPick: boolean;
+  participants: ParticipantItem[];
+  cases: CaseItem[];
+}
+
+interface PrizeDraft {
+  title: string;
+  description: string;
+}
+
+declare global {
+  interface Window {
+    Telegram?: {
+      WebApp?: {
+        initData?: string;
+        ready?: () => void;
+        expand?: () => void;
+      };
+    };
   }
-
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  canvas.width = width;
-  canvas.height = height;
-
-  ctx.clearRect(0, 0, width, height);
-
-  const maxVal = Math.max(queueLength, drawnCount, 5);
-  const bars = [
-    { label: "В очереди", value: queueLength, color: "#38bdf8" },
-    { label: "Разыграно", value: drawnCount, color: "#f472b6" }
-  ];
-
-  const barWidth = 96;
-  const gap = 64;
-  const baseY = height - 34;
-  const maxBarHeight = height - 64;
-  const startX = 48;
-
-  bars.forEach((bar, index) => {
-    const barHeight = Math.round((bar.value / maxVal) * maxBarHeight);
-    const x = startX + index * (barWidth + gap);
-    const y = baseY - barHeight;
-
-    ctx.fillStyle = bar.color;
-    ctx.fillRect(x, y, barWidth, barHeight);
-
-    ctx.fillStyle = "#e2e8f0";
-    ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText(String(bar.value), x + 40, y - 8);
-    ctx.fillText(bar.label, x + 12, height - 12);
-  });
 }
 
-export function App() {
-  const [board, setBoard] = useState<GiftBoardState>({
-    botName: "Gift Randomizer Bot",
-    queue: [],
-    drawn: [],
-    queueLength: 0,
-    drawnCount: 0
-  });
-  const [lastSync, setLastSync] = useState<string>("—");
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+export default function App() {
+  const [mode, setMode] = useState<"home" | "create" | "join" | "room">("home");
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [errorText, setErrorText] = useState<string>("");
+  const [loading, setLoading] = useState<boolean>(false);
+
+  const [roomCodeInput, setRoomCodeInput] = useState<string>("");
+  const [passwordInput, setPasswordInput] = useState<string>("");
+  const [maxParticipants, setMaxParticipants] = useState<number>(4);
+  const [totalCases, setTotalCases] = useState<number>(6);
+  const [prizeTitle, setPrizeTitle] = useState<string>("");
+  const [prizeDescription, setPrizeDescription] = useState<string>("");
+  const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
+
+  const [joinCode, setJoinCode] = useState<string>("");
+  const [joinPassword, setJoinPassword] = useState<string>("");
+
+  const buildHeaders = (): Record<string, string> => {
+    const initData = window.Telegram?.WebApp?.initData || "";
+    return {
+      "Content-Type": "application/json",
+      "X-Telegram-Init-Data": initData,
+    };
+  };
+
+  const refreshRoom = async (targetRoomId: string) => {
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(targetRoomId)}`, {
+        headers: {
+          "X-Telegram-Init-Data": window.Telegram?.WebApp?.initData || "",
+        },
+      });
+      if (!response.ok) {
+        return;
+      }
+      const data: RoomState = await response.json();
+      setRoom(data);
+    } catch {
+      // Временный сбой опроса игнорируем
+    }
+  };
 
   useEffect(() => {
-    let active = true;
-
-    async function loadState(): Promise<void> {
-      try {
-        const response = await fetch("/api/state");
-        if (!response.ok) {
-          return;
-        }
-        const data = (await response.json()) as GiftBoardState;
-        if (!active) {
-          return;
-        }
-        setBoard(data);
-        setLastSync(new Date().toLocaleTimeString());
-      } catch {
-        // Ошибки сети при опросе игнорируем до следующего тика
-      }
-    }
-
-    loadState();
-    const timer = window.setInterval(loadState, 2000);
-
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+    window.Telegram?.WebApp?.ready?.();
+    window.Telegram?.WebApp?.expand?.();
   }, []);
 
   useEffect(() => {
-    if (canvasRef.current) {
-      drawGiftChart(canvasRef.current, board.queueLength, board.drawnCount);
+    if (mode !== "room" || !room?.roomId) {
+      return;
     }
-  }, [board.queueLength, board.drawnCount]);
+    const intervalId = window.setInterval(() => {
+      refreshRoom(room.roomId);
+    }, 2000);
+    return () => window.clearInterval(intervalId);
+  }, [mode, room?.roomId]);
 
-  const equalChancePct =
-    board.queueLength > 0 ? (100 / board.queueLength).toFixed(1) : "0.0";
+  const handleAddPrize = () => {
+    const cleanTitle = prizeTitle.trim();
+    if (!cleanTitle) {
+      setErrorText("Укажите название подарка");
+      return;
+    }
+    setErrorText("");
+    setPrizesList([
+      ...prizesList,
+      { title: cleanTitle, description: prizeDescription.trim() },
+    ]);
+    setPrizeTitle("");
+    setPrizeDescription("");
+  };
+
+  const handleRemovePrize = (indexToRemove: number) => {
+    setPrizesList(prizesList.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  const handleCreateRoom = async () => {
+    setErrorText("");
+    if (!passwordInput.trim()) {
+      setErrorText("Задайте пароль для входа в комнату");
+      return;
+    }
+    if (prizesList.length > totalCases) {
+      setErrorText("Подарков не может быть больше числа кейсов");
+      return;
+    }
+    if (maxParticipants > totalCases) {
+      setErrorText("Количество участников не может превышать число кейсов");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const response = await fetch("/api/rooms", {
+        method: "POST",
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          room_code: roomCodeInput.trim() || null,
+          password: passwordInput,
+          max_participants: maxParticipants,
+          total_cases: totalCases,
+          prizes: prizesList,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось создать комнату");
+        return;
+      }
+      setRoom(data);
+      setMode("room");
+    } catch {
+      setErrorText("Ошибка сети при создании комнаты");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleJoinRoom = async () => {
+    setErrorText("");
+    if (!joinCode.trim() || !joinPassword.trim()) {
+      setErrorText("Введите код комнаты и пароль");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const response = await fetch("/api/rooms/join", {
+        method: "POST",
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          room_code: joinCode.trim().toUpperCase(),
+          password: joinPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось войти в комнату");
+        return;
+      }
+      setRoom(data);
+      setMode("room");
+    } catch {
+      setErrorText("Ошибка сети при входе в комнату");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMoveParticipant = async (index: number, delta: -1 | 1) => {
+    if (!room || !room.isCreator || room.status !== "lobby") {
+      return;
+    }
+    const targetIndex = index + delta;
+    if (targetIndex < 0 || targetIndex >= room.participants.length) {
+      return;
+    }
+
+    const updated = [...room.participants];
+    const temp = updated[index];
+    updated[index] = updated[targetIndex];
+    updated[targetIndex] = temp;
+
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(room.roomId)}/queue`, {
+        method: "POST",
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          ordered_telegram_ids: updated.map((item) => item.telegramId),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось обновить очередь");
+        return;
+      }
+      setRoom(data);
+    } catch {
+      setErrorText("Ошибка при сохранении очереди");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStartRaffle = async () => {
+    if (!room || !room.isCreator || loading) {
+      return;
+    }
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(room.roomId)}/start`, {
+        method: "POST",
+        headers: buildHeaders(),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось начать розыгрыш");
+        return;
+      }
+      setRoom(data);
+    } catch {
+      setErrorText("Ошибка при запуске розыгрыша");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handlePickCase = async (caseNumber: number) => {
+    if (!room || !room.canPick || loading) {
+      return;
+    }
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch(`/api/rooms/${encodeURIComponent(room.roomId)}/pick`, {
+        method: "POST",
+        headers: buildHeaders(),
+        body: JSON.stringify({ case_number: caseNumber }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось открыть кейс");
+        return;
+      }
+      setRoom(data);
+    } catch {
+      setErrorText("Ошибка при открытии кейса");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getParticipantName = (tgId: number | null): string => {
+    if (tgId === null || !room) {
+      return "";
+    }
+    const found = room.participants.find((item) => item.telegramId === tgId);
+    return found ? `${found.displayName} (${tgId})` : `ID ${tgId}`;
+  };
 
   return (
-    <main className="page">
-      <header className="header">
-        <h1 className="title">{board.botName}</h1>
-        <span className="meta">
-          Шанс в пуле: {equalChancePct}% · Синхронизация: {lastSync}
-        </span>
+    <div className="screen-wrap">
+      <header className="header-bar">
+        <h1 className="app-title">Gift Randomizer</h1>
+        {mode !== "home" && (
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => {
+              setErrorText("");
+              setMode("home");
+            }}
+          >
+            На главную
+          </button>
+        )}
       </header>
 
-      <section className="panel">
-        <h2 className="section-title">График очереди и розыгрышей</h2>
-        <canvas ref={canvasRef} className="chart-canvas" />
-      </section>
+      {errorText && <div className="error-box">{errorText}</div>}
 
-      <section className="panel">
-        <h2 className="section-title">Очередь подарков ({board.queueLength})</h2>
-        {board.queue.length === 0 ? (
-          <p className="empty-state">
-            Очередь пуста. Отправьте боту /join название подарка
+      {mode === "home" && (
+        <section className="panel choice-panel">
+          <p className="panel-note">
+            Создайте комнату с паролем или присоединитесь к существующей. Правило игры: 1 участник — 1 кейс.
           </p>
-        ) : (
-          <ul className="queue-list">
-            {board.queue.map((item, position) => (
-              <li key={item.id} className="queue-row">
-                <div>
-                  <span className="queue-badge">#{position + 1}</span>
-                  <span>{item.label}</span>
-                </div>
-                <span className="queue-author">@{item.author}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </main>
+          <div className="choice-actions">
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => {
+                setErrorText("");
+                setMode("create");
+              }}
+            >
+              Создать
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => {
+                setErrorText("");
+                setMode("join");
+              }}
+            >
+              Присоединиться
+            </button>
+          </div>
+        </section>
+      )}
+
+      {mode === "create" && (
+        <section className="panel form-stack">
+          <h2 className="section-heading">Создать комнату</h2>
+
+          <label className="input-group">
+            <span>Код комнаты (необязательно, сгенерируется автоматически)</span>
+            <input
+              type="text"
+              value={roomCodeInput}
+              onChange={(e) => setRoomCodeInput(e.target.value)}
+              placeholder="Например: NY2027"
+            />
+          </label>
+
+          <label className="input-group">
+            <span>Пароль комнаты</span>
+            <input
+              type="password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              placeholder="Придумайте пароль для участников"
+            />
+          </label>
+
+          <div className="two-col">
+            <label className="input-group">
+              <span>Количество участников</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={maxParticipants}
+                onChange={(e) => setMaxParticipants(Number(e.target.value))}
+              />
+            </label>
+
+            <label className="input-group">
+              <span>Количество кейсов</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={totalCases}
+                onChange={(e) => setTotalCases(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div className="prize-builder">
+            <h3 className="sub-heading">Подарки с описанием</h3>
+            <p className="panel-note">
+              Остальные кейсы автоматически будут пустыми. Призы распределятся случайно при создании.
+            </p>
+
+            <input
+              type="text"
+              value={prizeTitle}
+              onChange={(e) => setPrizeTitle(e.target.value)}
+              placeholder="Название подарка"
+            />
+            <textarea
+              rows={2}
+              value={prizeDescription}
+              onChange={(e) => setPrizeDescription(e.target.value)}
+              placeholder="Описание подарка"
+            />
+            <button type="button" className="btn-secondary" onClick={handleAddPrize}>
+              Добавить подарок
+            </button>
+
+            {prizesList.length > 0 && (
+              <ul className="prize-list">
+                {prizesList.map((item, idx) => (
+                  <li key={`${item.title}-${idx}`} className="prize-row">
+                    <div>
+                      <strong>{item.title}</strong>
+                      {item.description && <p className="prize-desc">{item.description}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-mini"
+                      onClick={() => handleRemovePrize(idx)}
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={loading}
+            onClick={handleCreateRoom}
+          >
+            Создать комнату
+          </button>
+        </section>
+      )}
+
+      {mode === "join" && (
+        <section className="panel form-stack">
+          <h2 className="section-heading">Присоединиться к комнате</h2>
+
+          <label className="input-group">
+            <span>Код комнаты</span>
+            <input
+              type="text"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+              placeholder="Введите код комнаты"
+            />
+          </label>
+
+          <label className="input-group">
+            <span>Пароль</span>
+            <input
+              type="password"
+              value={joinPassword}
+              onChange={(e) => setJoinPassword(e.target.value)}
+              placeholder="Введите пароль комнаты"
+            />
+          </label>
+
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={loading}
+            onClick={handleJoinRoom}
+          >
+            Войти в комнату
+          </button>
+        </section>
+      )}
+
+      {mode === "room" && room && (
+        <>
+          <section className="panel room-meta">
+            <div>
+              <div className="room-code-line">
+                <span>
+                  Комната: <strong>{room.roomId}</strong>
+                </span>
+                <span className="status-pill">
+                  {room.status === "lobby"
+                    ? "Ожидание старта"
+                    : room.status === "active"
+                      ? "Идёт розыгрыш"
+                      : "Завершён"}
+                </span>
+              </div>
+              <p className="panel-note">
+                Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+              </p>
+            </div>
+
+            {room.isCreator && room.status === "lobby" && (
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={loading || room.participants.length === 0}
+                onClick={handleStartRaffle}
+              >
+                Начать розыгрыш
+              </button>
+            )}
+          </section>
+
+          {room.status === "active" && room.currentPlayer && (
+            <section className="turn-bar">
+              <span>
+                Сейчас выбирает: <strong>{room.currentPlayer.displayName}</strong> (ID{" "}
+                <code>{room.currentPlayer.telegramId}</code>)
+              </span>
+              <span className="turn-tag">
+                {room.canPick ? "Ваш ход — выберите кейс" : "Ожидание хода"}
+              </span>
+            </section>
+          )}
+
+          {room.status === "finished" && (
+            <section className="turn-bar finished-bar">
+              <strong>Розыгрыш завершён. Все участники открыли по одному кейсу.</strong>
+            </section>
+          )}
+
+          <section className="cases-matrix">
+            {room.cases.map((caseItem) => {
+              const canOpenThis = !caseItem.isOpened && room.canPick && !loading;
+              const cardClasses = caseItem.isOpened
+                ? caseItem.hasPrize
+                  ? "case-tile opened-gift"
+                  : "case-tile opened-empty"
+                : canOpenThis
+                  ? "case-tile closed-playable"
+                  : "case-tile closed-locked";
+
+              return (
+                <button
+                  key={caseItem.caseNumber}
+                  type="button"
+                  className={cardClasses}
+                  disabled={!canOpenThis}
+                  onClick={() => handlePickCase(caseItem.caseNumber)}
+                >
+                  <span className="case-badge">Кейс #{caseItem.caseNumber}</span>
+
+                  {caseItem.isOpened ? (
+                    <div className="case-opened-body">
+                      {caseItem.hasPrize ? (
+                        <>
+                          <strong className="prize-label">Подарок: {caseItem.prizeTitle}</strong>
+                          {caseItem.prizeDescription && (
+                            <p className="case-desc">{caseItem.prizeDescription}</p>
+                          )}
+                        </>
+                      ) : (
+                        <strong className="empty-label">Пусто</strong>
+                      )}
+                      <span className="case-opener">
+                        Открыл: {getParticipantName(caseItem.openedByTelegramId)}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="case-state-text">
+                      {canOpenThis ? "Нажмите, чтобы открыть" : "Закрыто"}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </section>
+
+          <section className="panel">
+            <h2 className="section-heading">Очередь участников (Telegram ID)</h2>
+            <ol className="queue-list">
+              {room.participants.map((member, idx) => {
+                const isTurnNow = room.status === "active" && idx === room.currentTurnIndex;
+                return (
+                  <li
+                    key={member.telegramId}
+                    className={isTurnNow ? "queue-row active-row" : "queue-row"}
+                  >
+                    <div className="queue-person">
+                      <strong>#{idx + 1}</strong>
+                      <span>{member.displayName}</span>
+                      <code>{member.telegramId}</code>
+                    </div>
+
+                    <div className="queue-right">
+                      {member.pickedCaseNumber !== null ? (
+                        <span className="picked-tag">Кейс #{member.pickedCaseNumber}</span>
+                      ) : isTurnNow ? (
+                        <span className="now-tag">Ходит сейчас</span>
+                      ) : (
+                        <span className="wait-tag">Ждёт</span>
+                      )}
+
+                      {room.isCreator && room.status === "lobby" && (
+                        <div className="order-controls">
+                          <button
+                            type="button"
+                            className="btn-mini"
+                            disabled={idx === 0 || loading}
+                            onClick={() => handleMoveParticipant(idx, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-mini"
+                            disabled={idx === room.participants.length - 1 || loading}
+                            onClick={() => handleMoveParticipant(idx, 1)}
+                          >
+                            ↓
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        </>
+      )}
+    </div>
   );
 }
-
-export default App;
