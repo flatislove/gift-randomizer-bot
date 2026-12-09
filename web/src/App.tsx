@@ -20,7 +20,7 @@ interface CaseItem {
 
 interface RoomState {
   roomId: string;
-  organizerTelegramId: number;
+  hostName: string;
   isOrganizer: boolean;
   isMember: boolean;
   maxParticipants: number;
@@ -381,7 +381,23 @@ export default function App() {
       return "";
     }
     const found = room.participants.find((item) => item.telegramId === tgId);
-    return found ? `${found.displayName} (ID ${tgId})` : `ID ${tgId}`;
+    return found ? found.displayName : "Участник";
+  };
+
+  const getParticipantOutcomeText = (member: ParticipantItem): string => {
+    if (member.pickedCaseNumber === null || !room) {
+      return "Не участвовал";
+    }
+    const chosenCase = room.cases.find((c) => c.caseNumber === member.pickedCaseNumber);
+    if (!chosenCase || !chosenCase.isOpened) {
+      return `Кейс #${member.pickedCaseNumber}`;
+    }
+    if (chosenCase.hasPrize && chosenCase.prizeTitle) {
+      return chosenCase.prizeDescription
+        ? `${chosenCase.prizeTitle} — ${chosenCase.prizeDescription}`
+        : chosenCase.prizeTitle;
+    }
+    return "Пусто";
   };
 
   return (
@@ -407,7 +423,7 @@ export default function App() {
       {mode === "home" && (
         <section className="panel choice-panel">
           <p className="panel-note">
-            Создайте розыгрыш — бот пришлёт в личку сообщение с кнопкой «Присоединиться» и доступом внутри ссылки. Правило: 1 участник — 1 кейс.
+            Создайте розыгрыш — бот пришлёт в личку сообщение с кнопкой «Участвовать». Правило: 1 участник — 1 кейс.
           </p>
           <div className="home-stack">
             <button
@@ -430,7 +446,7 @@ export default function App() {
           <h2 className="section-heading">Создать розыгрыш</h2>
 
           <label className="input-group">
-            <span>Сообщение (текст над кнопкой «Присоединиться» в личке бота)</span>
+            <span>Сообщение (текст над кнопкой «Участвовать» в личке бота)</span>
             <textarea
               rows={3}
               value={inviteMessage}
@@ -508,7 +524,7 @@ export default function App() {
 
           <button
             type="button"
-            className="btn-primary"
+            className="btn-primary btn-participate"
             disabled={loading}
             onClick={handleCreateRoom}
           >
@@ -522,7 +538,7 @@ export default function App() {
           <section className="panel room-meta">
             <div>
               <div className="room-code-line">
-                <span>Розыгрыш запущен</span>
+                <span>Розыгрыш</span>
                 <span className="status-pill">
                   {room.status === "lobby"
                     ? "Ожидание старта"
@@ -532,14 +548,14 @@ export default function App() {
                 </span>
               </div>
               <p className="panel-note">
-                Ведущий: {room.currentPlayer?.displayName} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+                Ведущий: {room.hostName} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
             </div>
 
             {room.isOrganizer && room.status === "lobby" && (
               <button
                 type="button"
-                className="btn-primary"
+                className="btn-primary btn-participate"
                 disabled={loading || room.participants.length === 0}
                 onClick={handleStartRaffle}
               >
@@ -551,8 +567,7 @@ export default function App() {
           {room.status === "active" && room.currentPlayer && (
             <section className="turn-bar">
               <span>
-                Сейчас выбирает: <strong>{room.currentPlayer.displayName}</strong> (ID{" "}
-                <code>{room.currentPlayer.telegramId}</code>)
+                Сейчас выбирает: <strong>{room.currentPlayer.displayName}</strong>
               </span>
               <span className="turn-tag">
                 {room.canPick ? "Ваш ход — выберите область" : "Ожидание хода"}
@@ -561,8 +576,32 @@ export default function App() {
           )}
 
           {room.status === "finished" && (
-            <section className="turn-bar finished-bar">
-              <strong>Розыгрыш завершён.</strong>
+            <section className="panel results-panel">
+              <h2 className="section-heading">Розыгрыш завершён — итоги участников</h2>
+              <ul className="results-list">
+                {room.participants.map((member) => {
+                  const chosenCase =
+                    member.pickedCaseNumber !== null
+                      ? room.cases.find((c) => c.caseNumber === member.pickedCaseNumber)
+                      : undefined;
+                  const isWin = Boolean(chosenCase?.isOpened && chosenCase.hasPrize);
+
+                  return (
+                    <li
+                      key={member.telegramId}
+                      className={isWin ? "result-row result-win" : "result-row result-empty"}
+                    >
+                      <div className="result-person">
+                        <strong>{member.displayName}</strong>
+                        {member.pickedCaseNumber !== null && (
+                          <span className="result-case">Кейс #{member.pickedCaseNumber}</span>
+                        )}
+                      </div>
+                      <span className="result-outcome">{getParticipantOutcomeText(member)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
             </section>
           )}
 
@@ -646,7 +685,6 @@ export default function App() {
                     <div className="queue-person">
                       <strong>#{idx + 1}</strong>
                       <span>{member.displayName}</span>
-                      <code>{member.telegramId}</code>
                       {member.isOrganizer && <span className="org-tag">Ведущий</span>}
                     </div>
 

@@ -161,6 +161,16 @@ textarea {
   color: #ffffff;
 }
 
+.btn-participate {
+  background: linear-gradient(155deg, #22c55e 0%, #15803d 100%);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(22, 163, 74, 0.28);
+}
+
+.btn-participate:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
 .btn-secondary {
   padding: 11px 16px;
   font-size: 14px;
@@ -261,9 +271,61 @@ textarea {
   color: #f4f1ff;
 }
 
-.finished-bar {
+.results-panel {
   border-color: #eab308;
-  background-color: rgba(234, 179, 8, 0.14);
+  background-color: #191629;
+}
+
+.results-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.result-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.result-win {
+  background-color: rgba(250, 204, 21, 0.14);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fef08a;
+}
+
+.result-empty {
+  background-color: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+}
+
+.result-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #f4f1ff;
+}
+
+.result-case {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(15, 12, 28, 0.45);
+  color: #e4dff7;
+}
+
+.result-outcome {
+  font-weight: 600;
 }
 
 .cases-matrix {
@@ -285,10 +347,10 @@ textarea {
 }
 
 .slot-closed {
-  background: linear-gradient(155deg, #c4b5fd 0%, #a78bfa 100%);
-  border: 2px solid #ddd6fe;
-  color: #1e1338;
-  box-shadow: 0 10px 22px rgba(139, 92, 246, 0.25);
+  background: linear-gradient(155deg, #6d28d9 0%, #4c1d95 100%);
+  border: 1.5px solid #7c3aed;
+  color: #f5f3ff;
+  box-shadow: 0 10px 22px rgba(76, 29, 149, 0.32);
 }
 
 .slot-closed.slot-locked {
@@ -297,8 +359,9 @@ textarea {
 
 .slot-closed.slot-playable {
   cursor: pointer;
-  border-color: #ffffff;
-  box-shadow: 0 12px 28px rgba(167, 139, 250, 0.45);
+  background: linear-gradient(155deg, #7c3aed 0%, #5b21b6 100%);
+  border-color: #c4b5fd;
+  box-shadow: 0 12px 26px rgba(124, 58, 237, 0.42);
 }
 
 .slot-closed.slot-playable:hover {
@@ -355,8 +418,8 @@ textarea {
 }
 
 .slot-badge {
-  background-color: rgba(15, 12, 28, 0.24);
-  color: inherit;
+  background-color: rgba(15, 12, 28, 0.32);
+  color: #ffffff;
 }
 
 .slot-closed-content {
@@ -370,7 +433,7 @@ textarea {
 .slot-closed-title {
   font-size: 14px;
   font-weight: 700;
-  color: #1e1338;
+  color: #f5f3ff;
 }
 
 .slot-opened-content {
