@@ -330,8 +330,16 @@ textarea {
 
 .cases-matrix {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cases-matrix.cases-cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.cases-matrix.cases-cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .slot-card {
@@ -344,6 +352,13 @@ textarea {
   gap: 10px;
   text-align: left;
   transition: transform 0.18s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.slot-card.slot-compact {
+  min-height: 104px;
+  border-radius: 12px;
+  padding: 10px;
+  gap: 6px;
 }
 
 .slot-closed {
@@ -417,9 +432,18 @@ textarea {
   font-weight: 800;
 }
 
+.slot-compact .slot-num {
+  font-size: 12px;
+}
+
 .slot-badge {
   background-color: rgba(15, 12, 28, 0.32);
   color: #ffffff;
+}
+
+.slot-compact .slot-badge {
+  font-size: 10px;
+  padding: 2px 7px;
 }
 
 .slot-closed-content {
@@ -430,10 +454,18 @@ textarea {
   text-align: center;
 }
 
+.slot-closed-content.slot-closed-compact {
+  min-height: 48px;
+}
+
 .slot-closed-title {
   font-size: 14px;
   font-weight: 700;
   color: #f5f3ff;
+}
+
+.slot-compact .slot-closed-title {
+  font-size: 12px;
 }
 
 .slot-opened-content {
@@ -442,9 +474,18 @@ textarea {
   gap: 6px;
 }
 
+.slot-opened-content.slot-opened-compact {
+  gap: 4px;
+}
+
 .slot-prize-title {
   font-size: 15px;
   color: #1a1100;
+}
+
+.slot-compact .slot-prize-title {
+  font-size: 13px;
+  line-height: 1.25;
 }
 
 .slot-prize-desc {
@@ -453,15 +494,28 @@ textarea {
   color: #2c1d00;
 }
 
+.slot-compact .slot-prize-desc {
+  font-size: 11px;
+  line-height: 1.25;
+}
+
 .slot-fail-title {
   font-size: 15px;
   color: #ffffff;
+}
+
+.slot-compact .slot-fail-title {
+  font-size: 13px;
 }
 
 .slot-winner {
   font-size: 12px;
   font-weight: 700;
   opacity: 0.92;
+}
+
+.slot-compact .slot-winner {
+  font-size: 11px;
 }
 
 .queue-list {
@@ -533,4 +587,3 @@ textarea {
 .btn-green:hover {
   background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
 }
-

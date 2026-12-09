@@ -56,10 +56,13 @@ export function parseStartParamCredentials(rawParam: string): InviteCredentials 
 }
 
 export function extractInviteCredentialsFromLocation(): InviteCredentials | null {
-  const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param || "";
+  const params = new URLSearchParams(window.location.search);
+  const startParam =
+    window.Telegram?.WebApp?.initDataUnsafe?.start_param ||
+    params.get("tgWebAppStartParam") ||
+    "";
   const fromStartParam = parseStartParamCredentials(startParam);
 
-  const params = new URLSearchParams(window.location.search);
   const queryCode = (params.get("room") || "").trim().toUpperCase();
   const queryPwd = params.get("pwd") || "";
 

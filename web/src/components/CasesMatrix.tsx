@@ -16,6 +16,19 @@ interface CasesMatrixProps {
   onPickCase: (caseNumber: number) => Promise<void>;
 }
 
+export function resolveCasesColumns(totalCases: number): 2 | 3 {
+  if (totalCases <= 4) {
+    return 2;
+  }
+  if (totalCases % 3 === 0) {
+    return 3;
+  }
+  if (totalCases % 2 === 0 && totalCases <= 6) {
+    return 2;
+  }
+  return 3;
+}
+
 export function CasesMatrix({
   cases,
   canPick,
@@ -24,8 +37,13 @@ export function CasesMatrix({
   getParticipantName,
   onPickCase,
 }: CasesMatrixProps) {
+  const columnsCount = resolveCasesColumns(cases.length);
+
   return (
-    <section className="cases-matrix">
+    <section
+      className={`cases-matrix cases-cols-${columnsCount}`}
+      style={{ gridTemplateColumns: `repeat(${columnsCount}, minmax(0, 1fr))` }}
+    >
       {cases.map((caseItem) => {
         const canOpenThis = !caseItem.isOpened && canPick && !loading;
         const isJustOpened = caseItem.isOpened && justOpenedCase === caseItem.caseNumber;
@@ -42,7 +60,7 @@ export function CasesMatrix({
           <button
             key={caseItem.caseNumber}
             type="button"
-            className={`slot-card ${stateClass}${animClass}`}
+            className={`slot-card slot-compact ${stateClass}${animClass}`}
             disabled={!canOpenThis && caseItem.isOpened}
             onClick={() => canOpenThis && void onPickCase(caseItem.caseNumber)}
           >
@@ -54,19 +72,19 @@ export function CasesMatrix({
                     ? "ОТКРЫТЬ"
                     : "ЗАКРЫТО"
                   : caseItem.hasPrize
-                    ? "УСПЕХ"
+                    ? "ПРИЗ"
                     : "ПУСТО"}
               </span>
             </div>
 
             {!caseItem.isOpened ? (
-              <div className="slot-closed-content">
+              <div className="slot-closed-content slot-closed-compact">
                 <span className="slot-closed-title">
-                  {canOpenThis ? "Нажмите для выбора" : "Ожидает хода"}
+                  {canOpenThis ? "Выбрать" : "Ждёт"}
                 </span>
               </div>
             ) : (
-              <div className="slot-opened-content">
+              <div className="slot-opened-content slot-opened-compact">
                 {caseItem.hasPrize ? (
                   <>
                     <strong className="slot-prize-title">{caseItem.prizeTitle}</strong>
@@ -74,14 +92,14 @@ export function CasesMatrix({
                       <p className="slot-prize-desc">{caseItem.prizeDescription}</p>
                     )}
                     <span className="slot-winner">
-                      Получил: {getParticipantName(caseItem.openedByTelegramId)}
+                      {getParticipantName(caseItem.openedByTelegramId)}
                     </span>
                   </>
                 ) : (
                   <>
                     <strong className="slot-fail-title">Пусто</strong>
                     <span className="slot-winner">
-                      Открыл: {getParticipantName(caseItem.openedByTelegramId)}
+                      {getParticipantName(caseItem.openedByTelegramId)}
                     </span>
                   </>
                 )}

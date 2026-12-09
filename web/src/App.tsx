@@ -74,20 +74,24 @@ export default function App() {
     }
   };
 
-  const refreshRoom = async (targetRoomId: string) => {
+  const refreshRoom = async (targetRoomId: string): Promise<boolean> => {
     try {
       const response = await fetch(`/api/rooms/${encodeURIComponent(targetRoomId)}`, {
         headers: {
           "X-Telegram-Init-Data": getTelegramInitData(),
         },
       });
+      if (response.status === 404) {
+        return false;
+      }
       if (!response.ok) {
-        return;
+        return true;
       }
       const data: RoomState = await response.json();
       setRoom(data);
+      return true;
     } catch {
-      // Временный сбой опроса игнорируем
+      return true;
     }
   };
 
@@ -106,8 +110,11 @@ export default function App() {
     if (mode !== "room" || !room?.roomId) {
       return;
     }
-    const intervalId = window.setInterval(() => {
-      refreshRoom(room.roomId);
+    const intervalId = window.setInterval(async () => {
+      const exists = await refreshRoom(room.roomId);
+      if (!exists) {
+        window.clearInterval(intervalId);
+      }
     }, 2000);
     return () => window.clearInterval(intervalId);
   }, [mode, room?.roomId]);
@@ -129,6 +136,7 @@ export default function App() {
     prizes: PrizeDraft[];
   }) => {
     setLoading(true);
+    setErrorText("");
     try {
       const response = await fetch("/api/rooms", {
         method: "POST",

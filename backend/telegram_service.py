@@ -11,7 +11,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML
+from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML, WELCOME_WIDGET_HTML
 from backend.db import RoomCase, RoomParticipant
 from backend.security import build_room_invite_url
 
@@ -25,6 +25,15 @@ class _SendRichMessageMethod(TelegramMethod[Any]):
 
     chat_id: int | str
     rich_message: dict[str, Any]
+    reply_markup: dict[str, Any] | None = None
+
+
+class _SendWidgetMethod(TelegramMethod[Any]):
+    __returning__: Any = Any
+    __api_method__: str = "sendWidget"
+
+    chat_id: int | str
+    widget_html: str
     reply_markup: dict[str, Any] | None = None
 
 
@@ -100,38 +109,59 @@ async def _send_rich_payload(
         pass
 
 
-async def _send_rules_message(message: types.Message) -> None:
+async def _send_welcome_widget_message(message: types.Message) -> None:
     if not message.chat:
         return
+
+    keyboard = _build_create_app_keyboard()
+    markup_dict = (
+        keyboard.model_dump(mode="json", exclude_none=True)
+        if keyboard is not None
+        else None
+    )
+
     plain_rules = (
         "<b>Правила розыгрыша</b>\n\n"
         "1. Ведущий создаёт розыгрыш, задаёт число участников, число кейсов, подарки и текст приглашения.\n"
-        "2. Бот отправляет ведущему сообщение с кнопкой <b>Участвовать</b> для приглашения участников.\n"
+        "2. Бот отправляет ведущему сообщение с зелёной кнопкой <b>Участвовать</b> для приглашения участников.\n"
         "3. Участники заходят в комнату по ссылке приглашения до старта розыгрыша.\n"
         "4. Розыгрыш идёт строго по очереди: <b>1 участник — 1 кейс</b>.\n"
         "5. После завершения все участники видят итоги, ведущий получает отчёт в личку, а комната удаляется из базы."
     )
+
+    if bot:
+        try:
+            widget_method = _SendWidgetMethod(
+                chat_id=message.chat.id,
+                widget_html=WELCOME_WIDGET_HTML,
+                reply_markup=markup_dict,
+            )
+            await bot(widget_method)
+            return
+        except Exception:
+            pass
+
     await _send_rich_payload(
         chat_id=message.chat.id,
         rich_message_payload={"html": RULES_RICH_HTML},
         plain_fallback=plain_rules,
-        reply_markup=_build_create_app_keyboard(),
+        reply_markup=keyboard,
     )
 
 
 @dp.message(Command("start"))
 async def handle_start_command(message: types.Message) -> None:
-    await _send_rules_message(message)
+    await _send_welcome_widget_message(message)
 
 
 @dp.message(Command("info"))
 async def handle_info_command(message: types.Message) -> None:
-    await _send_rules_message(message)
+    await _send_welcome_widget_message(message)
 
 
 @dp.message()
 async def handle_bot_message(message: types.Message) -> None:
-    await _send_rules_message(message)
+    await _send_welcome_widget_message(message)
 
 
 async def setup_bot_commands() -> None:
@@ -194,7 +224,7 @@ def _cell(text: str) -> dict[str, Any]:
     }
 
 
-def _build_finished_report_blocks_and_fallback(
+def _build_finished_report_table_and_fallback(
     host_name: str,
     participants: list[RoomParticipant],
     cases: list[RoomCase],
@@ -209,9 +239,6 @@ def _build_finished_report_blocks_and_fallback(
         "",
     ]
 
-    prizes_count = 0
-    empty_count = 0
-
     for member in participants:
         case_label = (
             f"#{member.picked_case_number}" if member.picked_case_number is not None else "—"
@@ -223,14 +250,12 @@ def _build_finished_report_blocks_and_fallback(
         )
 
         if chosen_case and chosen_case.has_prize and chosen_case.prize_title:
-            prizes_count += 1
             outcome = (
                 f"{chosen_case.prize_title} — {chosen_case.prize_description}"
                 if chosen_case.prize_description
                 else chosen_case.prize_title
             )
         elif member.picked_case_number is not None:
-            empty_count += 1
             outcome = "Пусто"
         else:
             outcome = "Не участвовал"
@@ -242,19 +267,10 @@ def _build_finished_report_blocks_and_fallback(
             f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
         )
 
-    # Демонстрация различных Rich-блоков (10.2–10.5):
-    # заголовок секции, компактная таблица, разделитель, раскрывающийся спойлер и блок кода
-    demo_summary_lines = [
-        f"Участников: {len(participants)}",
-        f"Выдано призов: {prizes_count}",
-        f"Пустых кейсов открыто: {empty_count}",
-        f"Всего кейсов в комнате: {len(cases)}",
-    ]
-
     rich_blocks: list[dict[str, Any]] = [
         {
             "type": "section_heading",
-            "text": [{"type": "text", "text": "Итоги розыгрыша"}],
+            "text": [{"type": "text", "text": "Отчёт по розыгрышу"}],
         },
         {
             "type": "paragraph",
@@ -267,43 +283,6 @@ def _build_finished_report_blocks_and_fallback(
             "type": "table",
             "is_compact": True,
             "rows": table_rows,
-        },
-        {
-            "type": "divider",
-        },
-        {
-            "type": "expandable_block_quotation",
-            "blocks": [
-                {
-                    "type": "paragraph",
-                    "text": [
-                        {
-                            "type": "text",
-                            "text": "Сводка сессии (демо раскрывающегося блока с вложенными блоками):",
-                        }
-                    ],
-                },
-                {
-                    "type": "list",
-                    "is_ordered": False,
-                    "items": [
-                        {
-                            "blocks": [
-                                {
-                                    "type": "paragraph",
-                                    "text": [{"type": "text", "text": line}],
-                                }
-                            ]
-                        }
-                        for line in demo_summary_lines
-                    ],
-                },
-            ],
-        },
-        {
-            "type": "preformatted",
-            "language": "text",
-            "text": "\n".join(demo_summary_lines),
         },
     ]
 
@@ -318,7 +297,7 @@ async def send_finished_report_to_host(
 ) -> None:
     if not bot:
         return
-    report_payload, plain_report = _build_finished_report_blocks_and_fallback(
+    report_payload, plain_report = _build_finished_report_table_and_fallback(
         host_name, participants, cases
     )
     await _send_rich_payload(

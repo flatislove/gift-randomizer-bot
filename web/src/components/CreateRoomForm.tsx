@@ -16,6 +16,14 @@ interface CreateRoomFormProps {
   }) => Promise<void>;
 }
 
+function clampCount(rawValue: string): number {
+  const parsed = Math.floor(Number(rawValue));
+  if (!Number.isFinite(parsed)) {
+    return 1;
+  }
+  return Math.max(1, Math.min(100, parsed));
+}
+
 export function CreateRoomForm({
   loading,
   onValidationError,
@@ -87,7 +95,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={maxParticipants}
-            onChange={(e) => setMaxParticipants(Number(e.target.value))}
+            onChange={(e) => setMaxParticipants(clampCount(e.target.value))}
           />
         </label>
 
@@ -98,7 +106,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={totalCases}
-            onChange={(e) => setTotalCases(Number(e.target.value))}
+            onChange={(e) => setTotalCases(clampCount(e.target.value))}
           />
         </label>
       </div>

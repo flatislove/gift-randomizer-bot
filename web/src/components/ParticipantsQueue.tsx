@@ -72,7 +72,7 @@ export function ParticipantsQueue({
                   </div>
                 )}
 
-                {isOrganizer && (
+                {isOrganizer && !member.isOrganizer && (
                   <button
                     type="button"
                     className="btn-kick"
