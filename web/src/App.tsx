@@ -20,11 +20,13 @@ interface CaseItem {
 
 interface RoomState {
   roomId: string;
-  organizerTelegramId: number;
+  description: string;
+  organizerName: string;
   isOrganizer: boolean;
   isMember: boolean;
   maxParticipants: number;
   totalCases: number;
+  remainingPrizes: number;
   status: "lobby" | "active" | "finished";
   currentTurnIndex: number;
   currentPlayer: ParticipantItem | null;
@@ -84,22 +86,20 @@ function parseStartParamCredentials(rawParam: string): InviteCredentials | null 
 }
 
 export default function App() {
-  const [mode, setMode] = useState<"home" | "create" | "join" | "room">("home");
+  const [mode, setMode] = useState<"home" | "create" | "room">("home");
   const [room, setRoom] = useState<RoomState | null>(null);
   const [errorText, setErrorText] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [burstingCase, setBurstingCase] = useState<number | null>(null);
+  const [burstKind, setBurstKind] = useState<"prize" | "empty" | null>(null);
   const autoJoinAttemptedRef = useRef<boolean>(false);
 
-  const [roomCodeInput, setRoomCodeInput] = useState<string>("");
-  const [passwordInput, setPasswordInput] = useState<string>("");
+  const [descriptionInput, setDescriptionInput] = useState<string>("");
   const [maxParticipants, setMaxParticipants] = useState<number>(4);
   const [totalCases, setTotalCases] = useState<number>(6);
   const [prizeTitle, setPrizeTitle] = useState<string>("");
   const [prizeDescription, setPrizeDescription] = useState<string>("");
   const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
-
-  const [joinCode, setJoinCode] = useState<string>("");
-  const [joinPassword, setJoinPassword] = useState<string>("");
 
   const buildHeaders = (): Record<string, string> => {
     const initData = window.Telegram?.WebApp?.initData || "";
@@ -109,10 +109,19 @@ export default function App() {
     };
   };
 
+  const triggerOpeningEffect = (caseNumber: number, kind: "prize" | "empty") => {
+    setBurstingCase(caseNumber);
+    setBurstKind(kind);
+    window.setTimeout(() => {
+      setBurstingCase((current) => (current === caseNumber ? null : current));
+      setBurstKind(null);
+    }, 1150);
+  };
+
   const joinWithCredentials = async (codeValue: string, passwordValue: string) => {
     const normalizedCode = codeValue.trim().toUpperCase();
     if (!normalizedCode || !passwordValue.trim()) {
-      setErrorText("Введите код комнаты и пароль");
+      setErrorText("Откройте розыгрыш по ссылке приглашения");
       return;
     }
 
@@ -129,15 +138,13 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось войти в комнату");
-        setMode("join");
+        setErrorText(data.detail || "Не удалось войти в розыгрыш");
         return;
       }
       setRoom(data);
       setMode("room");
     } catch {
-      setErrorText("Ошибка сети при входе в комнату");
-      setMode("join");
+      setErrorText("Ошибка сети при входе в розыгрыш");
     } finally {
       setLoading(false);
     }
@@ -154,7 +161,10 @@ export default function App() {
         return;
       }
       const data: RoomState = await response.json();
-      setRoom(data);
+      setRoom((prev) => ({
+        ...data,
+        description: data.description || prev?.description || "",
+      }));
     } catch {
       // Временный сбой опроса игнорируем
     }
@@ -174,18 +184,9 @@ export default function App() {
     const resolvedCode = fromStartParam?.roomCode || queryCode;
     const resolvedPwd = fromStartParam?.password || queryPwd;
 
-    if (resolvedCode) {
-      setJoinCode(resolvedCode);
-    }
-    if (resolvedPwd) {
-      setJoinPassword(resolvedPwd);
-    }
-
     if (resolvedCode && resolvedPwd && !autoJoinAttemptedRef.current) {
       autoJoinAttemptedRef.current = true;
       void joinWithCredentials(resolvedCode, resolvedPwd);
-    } else if (resolvedCode || resolvedPwd) {
-      setMode("join");
     }
   }, []);
 
@@ -220,16 +221,12 @@ export default function App() {
 
   const handleCreateRoom = async () => {
     setErrorText("");
-    if (!passwordInput.trim()) {
-      setErrorText("Задайте пароль для входа в комнату");
-      return;
-    }
     if (prizesList.length > totalCases) {
-      setErrorText("Подарков не может быть больше числа кейсов");
+      setErrorText("Подарков не может быть больше числа коробок");
       return;
     }
     if (maxParticipants > totalCases) {
-      setErrorText("Количество участников не может превышать число кейсов");
+      setErrorText("Количество участников не может превышать число коробок");
       return;
     }
 
@@ -239,8 +236,7 @@ export default function App() {
         method: "POST",
         headers: buildHeaders(),
         body: JSON.stringify({
-          room_code: roomCodeInput.trim() || null,
-          password: passwordInput,
+          description: descriptionInput.trim(),
           max_participants: maxParticipants,
           total_cases: totalCases,
           prizes: prizesList,
@@ -248,20 +244,16 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось создать комнату");
+        setErrorText(data.detail || "Не удалось создать розыгрыш");
         return;
       }
       setRoom(data);
       setMode("room");
     } catch {
-      setErrorText("Ошибка сети при создании комнаты");
+      setErrorText("Ошибка сети при создании розыгрыша");
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleJoinRoom = async () => {
-    await joinWithCredentials(joinCode, joinPassword);
   };
 
   const handleMoveParticipant = async (index: number, delta: -1 | 1) => {
@@ -293,7 +285,10 @@ export default function App() {
         setErrorText(data.detail || "Не удалось обновить очередь");
         return;
       }
-      setRoom(data);
+      setRoom((prev) => ({
+        ...data,
+        description: data.description || prev?.description || "",
+      }));
     } catch {
       setErrorText("Ошибка при сохранении очереди");
     } finally {
@@ -320,7 +315,10 @@ export default function App() {
         setErrorText(data.detail || "Не удалось исключить участника");
         return;
       }
-      setRoom(data);
+      setRoom((prev) => ({
+        ...data,
+        description: data.description || prev?.description || "",
+      }));
     } catch {
       setErrorText("Ошибка при исключении участника");
     } finally {
@@ -344,7 +342,10 @@ export default function App() {
         setErrorText(data.detail || "Не удалось начать розыгрыш");
         return;
       }
-      setRoom(data);
+      setRoom((prev) => ({
+        ...data,
+        description: data.description || prev?.description || "",
+      }));
     } catch {
       setErrorText("Ошибка при запуске розыгрыша");
     } finally {
@@ -364,14 +365,19 @@ export default function App() {
         headers: buildHeaders(),
         body: JSON.stringify({ case_number: caseNumber }),
       });
-      const data = await response.json();
+      const data: RoomState & { detail?: string } = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось открыть кейс");
+        setErrorText(data.detail || "Не удалось открыть коробку");
         return;
       }
-      setRoom(data);
+      const openedCase = data.cases.find((item) => item.caseNumber === caseNumber);
+      triggerOpeningEffect(caseNumber, openedCase?.hasPrize ? "prize" : "empty");
+      setRoom((prev) => ({
+        ...data,
+        description: data.description || prev?.description || "",
+      }));
     } catch {
-      setErrorText("Ошибка при открытии кейса");
+      setErrorText("Ошибка при открытии коробки");
     } finally {
       setLoading(false);
     }
@@ -382,7 +388,7 @@ export default function App() {
       return "";
     }
     const found = room.participants.find((item) => item.telegramId === tgId);
-    return found ? `${found.displayName} (${tgId})` : `ID ${tgId}`;
+    return found ? found.displayName : "Участник";
   };
 
   return (
@@ -408,56 +414,35 @@ export default function App() {
       {mode === "home" && (
         <section className="panel choice-panel">
           <p className="panel-note">
-            Войдите в комнату по коду и паролю или создайте свой розыгрыш. Правило: 1 участник — 1 кейс.
+            Открывайте коробки по очереди: один участник — одна коробка.
           </p>
           <div className="home-stack">
             <button
               type="button"
-              className="btn-primary btn-join-hero"
+              className="btn-primary btn-create-hero"
+              disabled={loading}
               onClick={() => {
                 setErrorText("");
-                setMode("join");
+                setMode("create");
               }}
             >
-              Присоединиться
+              Создать розыгрыш
             </button>
-            <div className="home-create-footer">
-              <button
-                type="button"
-                className="btn-create-small"
-                onClick={() => {
-                  setErrorText("");
-                  setMode("create");
-                }}
-              >
-                Создать
-              </button>
-            </div>
           </div>
         </section>
       )}
 
       {mode === "create" && (
         <section className="panel form-stack">
-          <h2 className="section-heading">Создать комнату</h2>
+          <h2 className="section-heading">Новый розыгрыш</h2>
 
           <label className="input-group">
-            <span>Код комнаты (необязательно, сгенерируется автоматически)</span>
-            <input
-              type="text"
-              value={roomCodeInput}
-              onChange={(e) => setRoomCodeInput(e.target.value)}
-              placeholder="Например: NY2027"
-            />
-          </label>
-
-          <label className="input-group">
-            <span>Пароль комнаты</span>
-            <input
-              type="password"
-              value={passwordInput}
-              onChange={(e) => setPasswordInput(e.target.value)}
-              placeholder="Придумайте пароль для участников"
+            <span>Описание</span>
+            <textarea
+              rows={3}
+              value={descriptionInput}
+              onChange={(e) => setDescriptionInput(e.target.value)}
+              placeholder="Расскажите о розыгрыше или подарках"
             />
           </label>
 
@@ -474,7 +459,7 @@ export default function App() {
             </label>
 
             <label className="input-group">
-              <span>Количество кейсов</span>
+              <span>Количество коробок</span>
               <input
                 type="number"
                 min={1}
@@ -486,9 +471,9 @@ export default function App() {
           </div>
 
           <div className="prize-builder">
-            <h3 className="sub-heading">Подарки с описанием</h3>
+            <h3 className="sub-heading">Подарки</h3>
             <p className="panel-note">
-              Остальные кейсы автоматически будут пустыми. Призы распределятся случайно при создании.
+              Остальные коробки будут пустыми. Подарки распределятся случайно.
             </p>
 
             <input
@@ -534,42 +519,7 @@ export default function App() {
             disabled={loading}
             onClick={handleCreateRoom}
           >
-            Создать комнату
-          </button>
-        </section>
-      )}
-
-      {mode === "join" && (
-        <section className="panel form-stack">
-          <h2 className="section-heading">Присоединиться к комнате</h2>
-
-          <label className="input-group">
-            <span>Код комнаты</span>
-            <input
-              type="text"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="Введите код комнаты"
-            />
-          </label>
-
-          <label className="input-group">
-            <span>Пароль</span>
-            <input
-              type="password"
-              value={joinPassword}
-              onChange={(e) => setJoinPassword(e.target.value)}
-              placeholder="Введите пароль комнаты"
-            />
-          </label>
-
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={loading}
-            onClick={handleJoinRoom}
-          >
-            Войти в комнату
+            Создать
           </button>
         </section>
       )}
@@ -577,10 +527,10 @@ export default function App() {
       {mode === "room" && room && (
         <>
           <section className="panel room-meta">
-            <div>
+            <div className="room-header-info">
               <div className="room-code-line">
                 <span>
-                  Комната: <strong>{room.roomId}</strong>
+                  Организатор: <strong>{room.organizerName}</strong>
                 </span>
                 <span className="status-pill">
                   {room.status === "lobby"
@@ -590,9 +540,18 @@ export default function App() {
                       : "Завершён"}
                 </span>
               </div>
-              <p className="panel-note">
-                Организатор: ID {room.organizerTelegramId} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
-              </p>
+
+              {room.description && <p className="room-description">{room.description}</p>}
+
+              <div className="stats-strip">
+                <span className="stat-badge">
+                  Участники: {room.participants.length} / {room.maxParticipants}
+                </span>
+                <span className="stat-badge">Коробок: {room.totalCases}</span>
+                <span className="stat-badge gift-counter">
+                  Осталось подарков: {room.remainingPrizes}
+                </span>
+              </div>
             </div>
 
             {room.isOrganizer && room.status === "lobby" && (
@@ -610,74 +569,103 @@ export default function App() {
           {room.status === "active" && room.currentPlayer && (
             <section className="turn-bar">
               <span>
-                Сейчас выбирает: <strong>{room.currentPlayer.displayName}</strong> (ID{" "}
-                <code>{room.currentPlayer.telegramId}</code>)
+                Сейчас выбирает: <strong>{room.currentPlayer.displayName}</strong>
               </span>
               <span className="turn-tag">
-                {room.canPick ? "Ваш ход — выберите кейс" : "Ожидание хода"}
+                {room.canPick ? "Ваш ход — выберите коробку" : "Ожидание хода"}
               </span>
             </section>
           )}
 
           {room.status === "finished" && (
             <section className="turn-bar finished-bar">
-              <strong>Розыгрыш завершён. Все участники открыли по одному кейсу.</strong>
+              <strong>Розыгрыш завершён.</strong>
             </section>
           )}
 
           <section className="cases-matrix">
             {room.cases.map((caseItem) => {
               const canOpenThis = !caseItem.isOpened && room.canPick && !loading;
-              const cardClasses = caseItem.isOpened
+              const isBursting = burstingCase === caseItem.caseNumber;
+              const tileStateClass = caseItem.isOpened
                 ? caseItem.hasPrize
-                  ? "case-tile opened-gift"
-                  : "case-tile opened-empty"
+                  ? "box-card is-opened-gift"
+                  : "box-card is-opened-empty"
                 : canOpenThis
-                  ? "case-tile closed-playable"
-                  : "case-tile closed-locked";
+                  ? "box-card is-closed-playable"
+                  : "box-card is-closed-locked";
+
+              const effectClass = isBursting
+                ? burstKind === "prize"
+                  ? " burst-fireworks"
+                  : " burst-crimson"
+                : "";
 
               return (
                 <button
                   key={caseItem.caseNumber}
                   type="button"
-                  className={cardClasses}
+                  className={`${tileStateClass}${effectClass}`}
                   disabled={!canOpenThis}
                   onClick={() => handlePickCase(caseItem.caseNumber)}
                 >
-                  <div className="case-top">
-                    <span className="case-badge">#{caseItem.caseNumber}</span>
-                    <span className="case-slot-tag">
-                      {caseItem.isOpened
-                        ? caseItem.hasPrize
-                          ? "ПРИЗ"
-                          : "ПУСТО"
-                        : canOpenThis
-                          ? "ОТКРЫТЬ"
-                          : "КЕЙС"}
+                  {isBursting && burstKind === "prize" && (
+                    <span className="fireworks-layer" aria-hidden="true">
+                      <span className="spark spark-1" />
+                      <span className="spark spark-2" />
+                      <span className="spark spark-3" />
+                      <span className="spark spark-4" />
+                      <span className="spark spark-5" />
+                      <span className="spark spark-6" />
                     </span>
-                  </div>
+                  )}
 
-                  {caseItem.isOpened ? (
-                    <div className="case-opened-body">
-                      {caseItem.hasPrize ? (
-                        <>
-                          <strong className="prize-label">{caseItem.prizeTitle}</strong>
-                          {caseItem.prizeDescription && (
-                            <p className="case-desc">{caseItem.prizeDescription}</p>
-                          )}
-                        </>
-                      ) : (
-                        <strong className="empty-label">Пустой кейс</strong>
-                      )}
-                      <span className="case-opener">
+                  {isBursting && burstKind === "empty" && (
+                    <span className="crimson-flash-layer" aria-hidden="true" />
+                  )}
+
+                  {!caseItem.isOpened ? (
+                    <div className="gift-box-closed">
+                      <div className="box-lid-row">
+                        <span className="box-num">#{caseItem.caseNumber}</span>
+                        <span className="box-ribbon-v" />
+                      </div>
+                      <div className="box-body-closed">
+                        <span className="box-ribbon-h" />
+                        <span className="box-bow">✦</span>
+                        <span className="box-hint">
+                          {canOpenThis ? "Открыть коробку" : "Закрыта"}
+                        </span>
+                      </div>
+                    </div>
+                  ) : caseItem.hasPrize ? (
+                    <div className="gift-box-prize">
+                      <div className="box-header-mini">
+                        <span className="box-num">#{caseItem.caseNumber}</span>
+                        <span className="gold-pill">ПОДАРОК</span>
+                      </div>
+                      <div className="gold-core">
+                        <strong className="prize-title">{caseItem.prizeTitle}</strong>
+                        {caseItem.prizeDescription && (
+                          <p className="prize-sub">{caseItem.prizeDescription}</p>
+                        )}
+                      </div>
+                      <span className="box-winner">
                         {getParticipantName(caseItem.openedByTelegramId)}
                       </span>
                     </div>
                   ) : (
-                    <div className="case-closed-body">
-                      <span className="case-vault-mark">✦</span>
-                      <span className="case-state-text">
-                        {canOpenThis ? "Нажмите для открытия" : "Ожидает очереди"}
+                    <div className="gift-box-empty">
+                      <div className="box-header-mini">
+                        <span className="box-num">#{caseItem.caseNumber}</span>
+                        <span className="empty-pill">ПУСТО</span>
+                      </div>
+                      <div className="empty-cavity">
+                        <span className="empty-mark">∅</span>
+                        <strong className="empty-text">Пустая коробка</strong>
+                      </div>
+                      <span className="box-winner">
+                        {getParticipantName(caseItem.openedByTelegramId)}
                       </span>
                     </div>
                   )}
@@ -687,7 +675,7 @@ export default function App() {
           </section>
 
           <section className="panel">
-            <h2 className="section-heading">Очередь участников (Telegram ID)</h2>
+            <h2 className="section-heading">Участники</h2>
             <ol className="queue-list">
               {room.participants.map((member, idx) => {
                 const isTurnNow = room.status === "active" && idx === room.currentTurnIndex;
@@ -699,13 +687,12 @@ export default function App() {
                     <div className="queue-person">
                       <strong>#{idx + 1}</strong>
                       <span>{member.displayName}</span>
-                      <code>{member.telegramId}</code>
                       {member.isOrganizer && <span className="org-tag">Организатор</span>}
                     </div>
 
                     <div className="queue-right">
                       {member.pickedCaseNumber !== null ? (
-                        <span className="picked-tag">Кейс #{member.pickedCaseNumber}</span>
+                        <span className="picked-tag">Коробка #{member.pickedCaseNumber}</span>
                       ) : isTurnNow ? (
                         <span className="now-tag">Ходит сейчас</span>
                       ) : (
