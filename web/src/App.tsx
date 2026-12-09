@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./styles.css";
 
 interface ParticipantItem {
@@ -38,6 +38,11 @@ interface PrizeDraft {
   description: string;
 }
 
+interface InviteCredentials {
+  roomCode: string;
+  password: string;
+}
+
 declare global {
   interface Window {
     Telegram?: {
@@ -53,11 +58,37 @@ declare global {
   }
 }
 
+function parseStartParamCredentials(rawParam: string): InviteCredentials | null {
+  if (!rawParam) {
+    return null;
+  }
+  if (rawParam.startsWith("g_")) {
+    try {
+      let encoded = rawParam.slice(2).replace(/-/g, "+").replace(/_/g, "/");
+      while (encoded.length % 4 !== 0) {
+        encoded += "=";
+      }
+      const decodedText = atob(encoded);
+      const parsed = JSON.parse(decodedText) as { r?: string; p?: string };
+      if (parsed.r && parsed.p) {
+        return {
+          roomCode: String(parsed.r).trim().toUpperCase(),
+          password: String(parsed.p),
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 export default function App() {
   const [mode, setMode] = useState<"home" | "create" | "join" | "room">("home");
   const [room, setRoom] = useState<RoomState | null>(null);
   const [errorText, setErrorText] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const autoJoinAttemptedRef = useRef<boolean>(false);
 
   const [roomCodeInput, setRoomCodeInput] = useState<string>("");
   const [passwordInput, setPasswordInput] = useState<string>("");
@@ -76,6 +107,40 @@ export default function App() {
       "Content-Type": "application/json",
       "X-Telegram-Init-Data": initData,
     };
+  };
+
+  const joinWithCredentials = async (codeValue: string, passwordValue: string) => {
+    const normalizedCode = codeValue.trim().toUpperCase();
+    if (!normalizedCode || !passwordValue.trim()) {
+      setErrorText("Введите код комнаты и пароль");
+      return;
+    }
+
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch("/api/rooms/join", {
+        method: "POST",
+        headers: buildHeaders(),
+        body: JSON.stringify({
+          room_code: normalizedCode,
+          password: passwordValue,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось войти в комнату");
+        setMode("join");
+        return;
+      }
+      setRoom(data);
+      setMode("room");
+    } catch {
+      setErrorText("Ошибка сети при входе в комнату");
+      setMode("join");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const refreshRoom = async (targetRoomId: string) => {
@@ -100,35 +165,27 @@ export default function App() {
     window.Telegram?.WebApp?.expand?.();
 
     const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param || "";
-    if (startParam.startsWith("g_")) {
-      try {
-        let encoded = startParam.slice(2).replace(/-/g, "+").replace(/_/g, "/");
-        while (encoded.length % 4 !== 0) {
-          encoded += "=";
-        }
-        const decodedText = atob(encoded);
-        const parsed = JSON.parse(decodedText) as { r?: string; p?: string };
-        if (parsed.r) {
-          setJoinCode(String(parsed.r).toUpperCase());
-          setMode("join");
-        }
-        if (parsed.p) {
-          setJoinPassword(String(parsed.p));
-        }
-      } catch {
-        // Некорректный start_param игнорируем
-      }
-    }
+    const fromStartParam = parseStartParamCredentials(startParam);
 
     const params = new URLSearchParams(window.location.search);
-    const roomParam = params.get("room");
-    const pwdParam = params.get("pwd");
-    if (roomParam) {
-      setJoinCode(roomParam.toUpperCase());
-      setMode("join");
+    const queryCode = (params.get("room") || "").trim().toUpperCase();
+    const queryPwd = params.get("pwd") || "";
+
+    const resolvedCode = fromStartParam?.roomCode || queryCode;
+    const resolvedPwd = fromStartParam?.password || queryPwd;
+
+    if (resolvedCode) {
+      setJoinCode(resolvedCode);
     }
-    if (pwdParam) {
-      setJoinPassword(pwdParam);
+    if (resolvedPwd) {
+      setJoinPassword(resolvedPwd);
+    }
+
+    if (resolvedCode && resolvedPwd && !autoJoinAttemptedRef.current) {
+      autoJoinAttemptedRef.current = true;
+      void joinWithCredentials(resolvedCode, resolvedPwd);
+    } else if (resolvedCode || resolvedPwd) {
+      setMode("join");
     }
   }, []);
 
@@ -204,34 +261,7 @@ export default function App() {
   };
 
   const handleJoinRoom = async () => {
-    setErrorText("");
-    if (!joinCode.trim() || !joinPassword.trim()) {
-      setErrorText("Введите код комнаты и пароль");
-      return;
-    }
-
-    setLoading(true);
-    try {
-      const response = await fetch("/api/rooms/join", {
-        method: "POST",
-        headers: buildHeaders(),
-        body: JSON.stringify({
-          room_code: joinCode.trim().toUpperCase(),
-          password: joinPassword,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        setErrorText(data.detail || "Не удалось войти в комнату");
-        return;
-      }
-      setRoom(data);
-      setMode("room");
-    } catch {
-      setErrorText("Ошибка сети при входе в комнату");
-    } finally {
-      setLoading(false);
-    }
+    await joinWithCredentials(joinCode, joinPassword);
   };
 
   const handleMoveParticipant = async (index: number, delta: -1 | 1) => {
@@ -266,6 +296,33 @@ export default function App() {
       setRoom(data);
     } catch {
       setErrorText("Ошибка при сохранении очереди");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveParticipant = async (targetTelegramId: number) => {
+    if (!room || !room.isOrganizer || loading) {
+      return;
+    }
+    setLoading(true);
+    setErrorText("");
+    try {
+      const response = await fetch(
+        `/api/rooms/${encodeURIComponent(room.roomId)}/participants/${targetTelegramId}`,
+        {
+          method: "DELETE",
+          headers: buildHeaders(),
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorText(data.detail || "Не удалось исключить участника");
+        return;
+      }
+      setRoom(data);
+    } catch {
+      setErrorText("Ошибка при исключении участника");
     } finally {
       setLoading(false);
     }
@@ -587,28 +644,42 @@ export default function App() {
                   disabled={!canOpenThis}
                   onClick={() => handlePickCase(caseItem.caseNumber)}
                 >
-                  <span className="case-badge">Кейс #{caseItem.caseNumber}</span>
+                  <div className="case-top">
+                    <span className="case-badge">#{caseItem.caseNumber}</span>
+                    <span className="case-slot-tag">
+                      {caseItem.isOpened
+                        ? caseItem.hasPrize
+                          ? "ПРИЗ"
+                          : "ПУСТО"
+                        : canOpenThis
+                          ? "ОТКРЫТЬ"
+                          : "КЕЙС"}
+                    </span>
+                  </div>
 
                   {caseItem.isOpened ? (
                     <div className="case-opened-body">
                       {caseItem.hasPrize ? (
                         <>
-                          <strong className="prize-label">Подарок: {caseItem.prizeTitle}</strong>
+                          <strong className="prize-label">{caseItem.prizeTitle}</strong>
                           {caseItem.prizeDescription && (
                             <p className="case-desc">{caseItem.prizeDescription}</p>
                           )}
                         </>
                       ) : (
-                        <strong className="empty-label">Пусто</strong>
+                        <strong className="empty-label">Пустой кейс</strong>
                       )}
                       <span className="case-opener">
-                        Открыл: {getParticipantName(caseItem.openedByTelegramId)}
+                        {getParticipantName(caseItem.openedByTelegramId)}
                       </span>
                     </div>
                   ) : (
-                    <span className="case-state-text">
-                      {canOpenThis ? "Нажмите, чтобы открыть" : "Закрыто"}
-                    </span>
+                    <div className="case-closed-body">
+                      <span className="case-vault-mark">✦</span>
+                      <span className="case-state-text">
+                        {canOpenThis ? "Нажмите для открытия" : "Ожидает очереди"}
+                      </span>
+                    </div>
                   )}
                 </button>
               );
@@ -660,6 +731,17 @@ export default function App() {
                             ↓
                           </button>
                         </div>
+                      )}
+
+                      {room.isOrganizer && (
+                        <button
+                          type="button"
+                          className="btn-kick"
+                          disabled={loading}
+                          onClick={() => handleRemoveParticipant(member.telegramId)}
+                        >
+                          Исключить
+                        </button>
                       )}
                     </div>
                   </li>

@@ -24,8 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db import Room, RoomCase, RoomParticipant, get_session, init_db
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
-BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
-WEBAPP_SHORT_NAME = os.getenv("WEBAPP_SHORT_NAME", "").strip()
+BOT_USERNAME = os.getenv("BOT_USERNAME", "splus_gift_bot").strip().lstrip("@")
+WEBAPP_SHORT_NAME = os.getenv("WEBAPP_SHORT_NAME", "gift").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
 PASSWORD_SALT = os.getenv("PASSWORD_SALT", "").strip() or BOT_TOKEN or "gift-randomizer-salt"
@@ -474,6 +474,59 @@ async def reorder_queue(
 
     for index, tg_id in enumerate(body.ordered_telegram_ids):
         by_tg_id[tg_id].queue_order = index
+
+    await session.commit()
+    room, participants, cases = await _load_room_bundle(session, code)
+    return serialize_room(room, participants, cases, tg_user["telegram_id"])
+
+
+@app.delete("/api/rooms/{room_code}/participants/{target_telegram_id}")
+async def remove_participant(
+    room_code: str,
+    target_telegram_id: int,
+    session: AsyncSession = Depends(get_session),
+    x_telegram_init_data: str | None = Header(default=None),
+):
+    tg_user = verify_telegram_init_data(x_telegram_init_data)
+    code = room_code.strip().upper()
+
+    stmt = select(Room).where(Room.id == code).with_for_update()
+    room = (await session.execute(stmt)).scalar_one_or_none()
+    if not room:
+        raise HTTPException(status_code=404, detail="Комната не найдена")
+    if room.creator_telegram_id != tg_user["telegram_id"]:
+        raise HTTPException(status_code=403, detail="Исключать участников может только создатель комнаты")
+
+    participants_res = await session.execute(
+        select(RoomParticipant)
+        .where(RoomParticipant.room_id == code)
+        .order_by(RoomParticipant.queue_order.asc(), RoomParticipant.id.asc())
+    )
+    participants = list(participants_res.scalars().all())
+    removed_index = next(
+        (idx for idx, p in enumerate(participants) if p.telegram_id == target_telegram_id),
+        None,
+    )
+    if removed_index is None:
+        raise HTTPException(status_code=404, detail="Участник не найден в комнате")
+
+    remaining = [p for idx, p in enumerate(participants) if idx != removed_index]
+    await session.execute(
+        delete(RoomParticipant).where(
+            RoomParticipant.room_id == code,
+            RoomParticipant.telegram_id == target_telegram_id,
+        )
+    )
+
+    for new_order, member in enumerate(remaining):
+        member.queue_order = new_order
+
+    if removed_index < room.current_turn_index:
+        room.current_turn_index = max(0, room.current_turn_index - 1)
+    elif room.current_turn_index >= len(remaining):
+        room.current_turn_index = len(remaining)
+        if room.status == "active":
+            room.status = "finished"
 
     await session.commit()
     room, participants, cases = await _load_room_bundle(session, code)

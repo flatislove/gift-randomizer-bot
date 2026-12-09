@@ -5,12 +5,12 @@
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--tg-theme-bg-color, #0f172a);
+  background: var(--tg-theme-bg-color, #0b1120);
   color: var(--tg-theme-text-color, #f8fafc);
 }
 
 .screen-wrap {
-  max-width: 860px;
+  max-width: 880px;
   margin: 0 auto;
   padding: 16px;
   display: flex;
@@ -28,6 +28,7 @@ body {
 .app-title {
   margin: 0;
   font-size: 20px;
+  letter-spacing: 0.2px;
 }
 
 .section-heading {
@@ -41,8 +42,9 @@ body {
 }
 
 .panel {
-  background: var(--tg-theme-secondary-bg-color, #1e293b);
-  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96), rgba(15, 23, 42, 0.98));
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 16px;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -75,7 +77,7 @@ body {
 .home-create-footer {
   display: flex;
   justify-content: center;
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px solid #334155;
 }
 
@@ -150,7 +152,8 @@ textarea {
 .btn-primary,
 .btn-secondary,
 .btn-ghost,
-.btn-mini {
+.btn-mini,
+.btn-kick {
   border: none;
   border-radius: 10px;
   cursor: pointer;
@@ -160,8 +163,9 @@ textarea {
 .btn-primary {
   padding: 11px 16px;
   font-size: 14px;
-  background: var(--tg-theme-button-color, #2563eb);
-  color: var(--tg-theme-button-text-color, #ffffff);
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.28);
 }
 
 .btn-secondary {
@@ -185,9 +189,18 @@ textarea {
   color: #f8fafc;
 }
 
+.btn-kick {
+  padding: 5px 10px;
+  font-size: 12px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .btn-primary:disabled,
 .btn-secondary:disabled,
-.btn-mini:disabled {
+.btn-mini:disabled,
+.btn-kick:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -211,9 +224,10 @@ textarea {
 .now-tag,
 .picked-tag,
 .wait-tag,
-.org-tag {
-  font-size: 12px;
-  font-weight: 600;
+.org-tag,
+.case-slot-tag {
+  font-size: 11px;
+  font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
 }
@@ -221,8 +235,8 @@ textarea {
 .status-pill,
 .turn-tag,
 .now-tag {
-  background: var(--tg-theme-button-color, #2563eb);
-  color: var(--tg-theme-button-text-color, #ffffff);
+  background: #2563eb;
+  color: #ffffff;
 }
 
 .org-tag {
@@ -241,7 +255,8 @@ textarea {
 }
 
 .turn-bar {
-  background: var(--tg-theme-secondary-bg-color, #1e293b);
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.18), rgba(30, 41, 59, 0.95));
+  border: 1px solid rgba(96, 165, 250, 0.35);
   border-radius: 14px;
   padding: 12px 16px;
   display: flex;
@@ -253,77 +268,110 @@ textarea {
 }
 
 .finished-bar {
-  border: 1px solid #10b981;
+  border-color: rgba(16, 185, 129, 0.5);
+  background: rgba(16, 185, 129, 0.14);
 }
 
 .cases-matrix {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 12px;
 }
 
 .case-tile {
-  min-height: 132px;
-  border-radius: 14px;
-  padding: 12px;
-  border: 2px solid #334155;
-  background: var(--tg-theme-secondary-bg-color, #1e293b);
+  min-height: 152px;
+  border-radius: 16px;
+  padding: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: linear-gradient(160deg, #1e293b 0%, #0f172a 100%);
   color: var(--tg-theme-text-color, #f8fafc);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   text-align: left;
   cursor: default;
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.35);
 }
 
 .case-tile.closed-playable {
-  border-color: var(--tg-theme-button-color, #3b82f6);
+  border-color: #60a5fa;
+  background: linear-gradient(160deg, #1d4ed8 0%, #1e293b 65%, #0f172a 100%);
   cursor: pointer;
+  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.32);
 }
 
 .case-tile.opened-gift {
   border-color: #10b981;
-  background: rgba(16, 185, 129, 0.14);
+  background: linear-gradient(160deg, rgba(16, 185, 129, 0.26) 0%, rgba(15, 23, 42, 0.96) 100%);
 }
 
 .case-tile.opened-empty {
-  border-color: #64748b;
-  opacity: 0.85;
+  border-color: #475569;
+  background: linear-gradient(160deg, rgba(71, 85, 105, 0.22) 0%, rgba(15, 23, 42, 0.95) 100%);
+}
+
+.case-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
 }
 
 .case-badge {
-  font-size: 12px;
-  font-weight: 700;
-  opacity: 0.85;
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.case-slot-tag {
+  background: rgba(15, 23, 42, 0.65);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.case-closed-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 0;
+  text-align: center;
+}
+
+.case-vault-mark {
+  font-size: 24px;
+  line-height: 1;
+  color: #93c5fd;
 }
 
 .case-opened-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .prize-label {
-  font-size: 13px;
+  font-size: 14px;
   color: #6ee7b7;
 }
 
 .empty-label {
-  font-size: 13px;
+  font-size: 14px;
   color: #cbd5e1;
 }
 
 .case-desc {
-  margin: 4px 0 0;
+  margin: 0;
   font-size: 12px;
-  color: var(--tg-theme-hint-color, #cbd5e1);
+  color: #cbd5e1;
 }
 
 .case-opener,
 .case-state-text {
   font-size: 11px;
-  color: var(--tg-theme-hint-color, #94a3b8);
+  color: #94a3b8;
 }
 
 .queue-list {
@@ -340,14 +388,17 @@ textarea {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--tg-theme-bg-color, #0f172a);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.12);
   font-size: 13px;
 }
 
 .queue-row.active-row {
-  outline: 2px solid var(--tg-theme-button-color, #3b82f6);
+  border-color: #60a5fa;
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.45);
 }
 
 .queue-person {
@@ -361,6 +412,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .order-controls {
@@ -373,6 +425,6 @@ textarea {
   border: 1px solid #ef4444;
   color: #fecaca;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
 }
