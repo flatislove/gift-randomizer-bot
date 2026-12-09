@@ -73,32 +73,14 @@ body,
 .home-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
-.btn-join-hero {
+.btn-create-hero {
   width: 100%;
   padding: 18px 20px;
   font-size: 17px;
   border-radius: 14px;
-}
-
-.home-create-footer {
-  display: flex;
-  justify-content: center;
-  padding-top: 8px;
-  border-top: 1px solid #2d2847;
-}
-
-.btn-create-small {
-  border: 1px solid #3c365e;
-  border-radius: 9px;
-  padding: 7px 14px;
-  font-size: 12px;
-  font-weight: 500;
-  background-color: transparent;
-  color: #b4accf;
-  cursor: pointer;
 }
 
 .input-group {
@@ -124,6 +106,7 @@ textarea {
   background-color: #0e0c1a;
   color: #f4f1ff;
   font-size: 14px;
+  resize: vertical;
 }
 
 .prize-builder {

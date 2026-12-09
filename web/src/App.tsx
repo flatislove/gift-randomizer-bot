@@ -96,23 +96,19 @@ function applyDarkTheme(): void {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<"home" | "create" | "join" | "room">("home");
+  const [mode, setMode] = useState<"home" | "create" | "room">("home");
   const [room, setRoom] = useState<RoomState | null>(null);
   const [errorText, setErrorText] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [justOpenedCase, setJustOpenedCase] = useState<number | null>(null);
   const autoJoinAttemptedRef = useRef<boolean>(false);
 
-  const [roomCodeInput, setRoomCodeInput] = useState<string>("");
-  const [passwordInput, setPasswordInput] = useState<string>("");
+  const [inviteMessage, setInviteMessage] = useState<string>("");
   const [maxParticipants, setMaxParticipants] = useState<number>(4);
   const [totalCases, setTotalCases] = useState<number>(6);
   const [prizeTitle, setPrizeTitle] = useState<string>("");
   const [prizeDescription, setPrizeDescription] = useState<string>("");
   const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
-
-  const [joinCode, setJoinCode] = useState<string>("");
-  const [joinPassword, setJoinPassword] = useState<string>("");
 
   const buildHeaders = (): Record<string, string> => {
     const initData = window.Telegram?.WebApp?.initData || "";
@@ -125,7 +121,7 @@ export default function App() {
   const joinWithCredentials = async (codeValue: string, passwordValue: string) => {
     const normalizedCode = codeValue.trim().toUpperCase();
     if (!normalizedCode || !passwordValue.trim()) {
-      setErrorText("Введите код комнаты и пароль");
+      setErrorText("Некорректная кнопка приглашения");
       return;
     }
 
@@ -143,14 +139,12 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) {
         setErrorText(data.detail || "Не удалось войти в комнату");
-        setMode("join");
         return;
       }
       setRoom(data);
       setMode("room");
     } catch {
       setErrorText("Ошибка сети при входе в комнату");
-      setMode("join");
     } finally {
       setLoading(false);
     }
@@ -186,18 +180,9 @@ export default function App() {
     const resolvedCode = fromStartParam?.roomCode || queryCode;
     const resolvedPwd = fromStartParam?.password || queryPwd;
 
-    if (resolvedCode) {
-      setJoinCode(resolvedCode);
-    }
-    if (resolvedPwd) {
-      setJoinPassword(resolvedPwd);
-    }
-
     if (resolvedCode && resolvedPwd && !autoJoinAttemptedRef.current) {
       autoJoinAttemptedRef.current = true;
       void joinWithCredentials(resolvedCode, resolvedPwd);
-    } else if (resolvedCode || resolvedPwd) {
-      setMode("join");
     }
   }, []);
 
@@ -242,10 +227,6 @@ export default function App() {
 
   const handleCreateRoom = async () => {
     setErrorText("");
-    if (!passwordInput.trim()) {
-      setErrorText("Задайте пароль для входа в комнату");
-      return;
-    }
     if (prizesList.length > totalCases) {
       setErrorText("Подарков не может быть больше числа кейсов");
       return;
@@ -261,8 +242,7 @@ export default function App() {
         method: "POST",
         headers: buildHeaders(),
         body: JSON.stringify({
-          room_code: roomCodeInput.trim() || null,
-          password: passwordInput,
+          invite_message: inviteMessage.trim(),
           max_participants: maxParticipants,
           total_cases: totalCases,
           prizes: prizesList,
@@ -280,10 +260,6 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleJoinRoom = async () => {
-    await joinWithCredentials(joinCode, joinPassword);
   };
 
   const handleMoveParticipant = async (index: number, delta: -1 | 1) => {
@@ -431,56 +407,35 @@ export default function App() {
       {mode === "home" && (
         <section className="panel choice-panel">
           <p className="panel-note">
-            Войдите в комнату по коду и паролю или создайте свой розыгрыш. Правило: 1 участник — 1 кейс.
+            Создайте розыгрыш — бот пришлёт в личку сообщение с кнопкой «Присоединиться» и доступом внутри ссылки. Правило: 1 участник — 1 кейс.
           </p>
           <div className="home-stack">
             <button
               type="button"
-              className="btn-primary btn-join-hero"
+              className="btn-primary btn-create-hero"
+              disabled={loading}
               onClick={() => {
                 setErrorText("");
-                setMode("join");
+                setMode("create");
               }}
             >
-              Присоединиться
+              Создать розыгрыш
             </button>
-            <div className="home-create-footer">
-              <button
-                type="button"
-                className="btn-create-small"
-                onClick={() => {
-                  setErrorText("");
-                  setMode("create");
-                }}
-              >
-                Создать
-              </button>
-            </div>
           </div>
         </section>
       )}
 
       {mode === "create" && (
         <section className="panel form-stack">
-          <h2 className="section-heading">Создать комнату</h2>
+          <h2 className="section-heading">Создать розыгрыш</h2>
 
           <label className="input-group">
-            <span>Код комнаты (необязательно, сгенерируется автоматически)</span>
-            <input
-              type="text"
-              value={roomCodeInput}
-              onChange={(e) => setRoomCodeInput(e.target.value)}
-              placeholder="Например: NY2027"
-            />
-          </label>
-
-          <label className="input-group">
-            <span>Пароль комнаты</span>
-            <input
-              type="password"
-              value={passwordInput}
-              onChange={(e) => setPasswordInput(e.target.value)}
-              placeholder="Придумайте пароль для участников"
+            <span>Сообщение (текст над кнопкой «Присоединиться» в личке бота)</span>
+            <textarea
+              rows={3}
+              value={inviteMessage}
+              onChange={(e) => setInviteMessage(e.target.value)}
+              placeholder="Напишите текст приглашения для участников..."
             />
           </label>
 
@@ -557,42 +512,7 @@ export default function App() {
             disabled={loading}
             onClick={handleCreateRoom}
           >
-            Создать комнату
-          </button>
-        </section>
-      )}
-
-      {mode === "join" && (
-        <section className="panel form-stack">
-          <h2 className="section-heading">Присоединиться к комнате</h2>
-
-          <label className="input-group">
-            <span>Код комнаты</span>
-            <input
-              type="text"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              placeholder="Введите код комнаты"
-            />
-          </label>
-
-          <label className="input-group">
-            <span>Пароль</span>
-            <input
-              type="password"
-              value={joinPassword}
-              onChange={(e) => setJoinPassword(e.target.value)}
-              placeholder="Введите пароль комнаты"
-            />
-          </label>
-
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={loading}
-            onClick={handleJoinRoom}
-          >
-            Войти в комнату
+            Создать
           </button>
         </section>
       )}
@@ -602,9 +522,7 @@ export default function App() {
           <section className="panel room-meta">
             <div>
               <div className="room-code-line">
-                <span>
-                  Комната: <strong>{room.roomId}</strong>
-                </span>
+                <span>Розыгрыш запущен</span>
                 <span className="status-pill">
                   {room.status === "lobby"
                     ? "Ожидание старта"
