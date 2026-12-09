@@ -18,7 +18,12 @@ bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
 
 
-def _create_button_payload(text: str, *, url: str | None = None, web_app: WebAppInfo | None = None) -> dict[str, Any]:
+def _create_button_payload(
+    text: str,
+    *,
+    url: str | None = None,
+    web_app: WebAppInfo | None = None,
+) -> dict[str, Any]:
     button: dict[str, Any] = {
         "text": text,
         "style": "success",
@@ -51,25 +56,51 @@ def _build_create_app_keyboard() -> InlineKeyboardMarkup | None:
 async def _send_rich_message(
     chat_id: int,
     rich_html: str,
+    plain_fallback: str,
     reply_markup: InlineKeyboardMarkup | None = None,
 ) -> None:
     if not bot:
         return
+
     payload: dict[str, Any] = {
         "chat_id": chat_id,
         "rich_message": {"html": rich_html},
     }
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup.model_dump(mode="json", exclude_none=True)
-    await bot("sendRichMessage", **payload)
+
+    try:
+        await bot.session("sendRichMessage", payload)
+        return
+    except Exception:
+        pass
+
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=plain_fallback,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+    except Exception:
+        pass
 
 
 async def _send_rules_message(message: types.Message) -> None:
     if not message.chat:
         return
+    plain_rules = (
+        "<b>Правила розыгрыша</b>\n\n"
+        "1. Ведущий создаёт розыгрыш, задаёт число участников, число кейсов, подарки и текст приглашения.\n"
+        "2. Бот отправляет ведущему сообщение с кнопкой <b>Участвовать</b> для приглашения участников.\n"
+        "3. Участники заходят в комнату по ссылке приглашения до старта розыгрыша.\n"
+        "4. Розыгрыш идёт строго по очереди: <b>1 участник — 1 кейс</b>.\n"
+        "5. После завершения все участники видят итоги, ведущий получает отчёт в личку, а комната удаляется из базы."
+    )
     await _send_rich_message(
         chat_id=message.chat.id,
         rich_html=RULES_RICH_HTML,
+        plain_fallback=plain_rules,
         reply_markup=_build_create_app_keyboard(),
     )
 
@@ -120,6 +151,7 @@ async def send_organizer_invite(
         else f"Розыгрыш (создан пользователем {organizer_display_name})"
     )
     rich_html = f"<p>{html.escape(raw_text)}</p>"
+    plain_text = html.escape(raw_text)
 
     reply_markup = None
     if invite_url:
@@ -136,6 +168,7 @@ async def send_organizer_invite(
     await _send_rich_message(
         chat_id=organizer_telegram_id,
         rich_html=rich_html,
+        plain_fallback=plain_text,
         reply_markup=reply_markup,
     )
 
@@ -144,9 +177,10 @@ def _build_rich_table_report_html(
     host_name: str,
     participants: list[RoomParticipant],
     cases: list[RoomCase],
-) -> str:
+) -> tuple[str, str]:
     cases_by_num = {c.case_number: c for c in cases}
     body_rows: list[str] = []
+    plain_lines: list[str] = [f"<b>Отчёт по розыгрышу</b> · Ведущий: <b>{html.escape(host_name)}</b>", ""]
 
     for member in participants:
         case_label = (
@@ -176,6 +210,9 @@ def _build_rich_table_report_html(
             f"<td>{html.escape(outcome)}</td>"
             "</tr>"
         )
+        plain_lines.append(
+            f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
+        )
 
     table_html = (
         "<table>"
@@ -185,11 +222,12 @@ def _build_rich_table_report_html(
         f"<tbody>{''.join(body_rows)}</tbody>"
         "</table>"
     )
-    return (
+    rich_html = (
         f"<h3>Отчёт по розыгрышу</h3>"
         f"<p>Ведущий: <b>{html.escape(host_name)}</b></p>"
         f"{table_html}"
     )
+    return rich_html, "\n".join(plain_lines)
 
 
 async def send_finished_report_to_host(
@@ -200,8 +238,9 @@ async def send_finished_report_to_host(
 ) -> None:
     if not bot:
         return
-    report_html = _build_rich_table_report_html(host_name, participants, cases)
+    report_html, plain_report = _build_rich_table_report_html(host_name, participants, cases)
     await _send_rich_message(
         chat_id=organizer_telegram_id,
         rich_html=report_html,
+        plain_fallback=plain_report,
     )
