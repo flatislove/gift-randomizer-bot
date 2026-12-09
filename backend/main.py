@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import json
@@ -23,6 +24,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db import Room, RoomCase, RoomParticipant, get_session, init_db
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+BOT_USERNAME = os.getenv("BOT_USERNAME", "").strip().lstrip("@")
+WEBAPP_SHORT_NAME = os.getenv("WEBAPP_SHORT_NAME", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
 PASSWORD_SALT = os.getenv("PASSWORD_SALT", "").strip() or BOT_TOKEN or "gift-randomizer-salt"
@@ -73,11 +76,18 @@ def _generate_room_code() -> str:
     return "".join(secrets.choice(alphabet) for _ in range(6))
 
 
-def _build_room_webapp_url(room_code: str, password: str) -> str | None:
-    if not PUBLIC_BASE_URL:
+def _encode_start_param(room_code: str, password: str) -> str:
+    payload = json.dumps({"r": room_code, "p": password}, separators=(",", ":")).encode("utf-8")
+    return "g_" + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _build_room_invite_url(room_code: str, password: str) -> str | None:
+    if not BOT_USERNAME:
         return None
-    query = urllib.parse.urlencode({"room": room_code, "pwd": password})
-    return f"{PUBLIC_BASE_URL}/?{query}"
+    start_param = _encode_start_param(room_code, password)
+    if WEBAPP_SHORT_NAME:
+        return f"https://t.me/{BOT_USERNAME}/{WEBAPP_SHORT_NAME}?startapp={start_param}"
+    return f"https://t.me/{BOT_USERNAME}?startapp={start_param}"
 
 
 async def _send_organizer_invite(
@@ -87,20 +97,20 @@ async def _send_organizer_invite(
 ) -> None:
     if not bot:
         return
-    webapp_url = _build_room_webapp_url(room_code, password)
+    invite_url = _build_room_invite_url(room_code, password)
     text = (
-        f"Розыгрыш создан.\n"
+        f"Розыгрыш создан. Сообщение можно переслать участникам.\n"
         f"Код комнаты: <code>{room_code}</code>\n"
         f"Пароль: <code>{password}</code>"
     )
     reply_markup = None
-    if webapp_url:
+    if invite_url:
         reply_markup = InlineKeyboardMarkup(
             inline_keyboard=[
                 [
                     InlineKeyboardButton(
                         text="Войти в комнату",
-                        web_app=WebAppInfo(url=webapp_url),
+                        url=invite_url,
                     )
                 ]
             ]
@@ -113,7 +123,6 @@ async def _send_organizer_invite(
             reply_markup=reply_markup,
         )
     except Exception:
-        # Не срываем создание комнаты, если пользователь ещё не открывал диалог с ботом
         pass
 
 
@@ -273,12 +282,17 @@ async def handle_bot_message(message: types.Message) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global BOT_USERNAME
     await init_db()
-    if bot and PUBLIC_BASE_URL and WEBHOOK_SECRET:
-        await bot.set_webhook(
-            url=f"{PUBLIC_BASE_URL}/webhook/telegram",
-            secret_token=WEBHOOK_SECRET,
-        )
+    if bot:
+        if not BOT_USERNAME:
+            me = await bot.get_me()
+            BOT_USERNAME = (me.username or "").strip()
+        if PUBLIC_BASE_URL and WEBHOOK_SECRET:
+            await bot.set_webhook(
+                url=f"{PUBLIC_BASE_URL}/webhook/telegram",
+                secret_token=WEBHOOK_SECRET,
+            )
     yield
     if bot:
         await bot.session.close()
@@ -534,7 +548,7 @@ async def pick_case(
     if current_participant.telegram_id != telegram_id:
         raise HTTPException(
             status_code=403,
-            detail=f"Ход вне очереди запрещён: сейчас ходит {current_participant.displayName} (ID {current_participant.telegram_id})",
+            detail=f"Ход вне очереди запрещён: сейчас ходит {current_participant.display_name} (ID {current_participant.telegram_id})",
         )
     if current_participant.picked_case_number is not None:
         raise HTTPException(status_code=400, detail="Этот участник уже открыл свой кейс")

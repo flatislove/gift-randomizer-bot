@@ -99,6 +99,27 @@ export default function App() {
     window.Telegram?.WebApp?.ready?.();
     window.Telegram?.WebApp?.expand?.();
 
+    const startParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param || "";
+    if (startParam.startsWith("g_")) {
+      try {
+        let encoded = startParam.slice(2).replace(/-/g, "+").replace(/_/g, "/");
+        while (encoded.length % 4 !== 0) {
+          encoded += "=";
+        }
+        const decodedText = atob(encoded);
+        const parsed = JSON.parse(decodedText) as { r?: string; p?: string };
+        if (parsed.r) {
+          setJoinCode(String(parsed.r).toUpperCase());
+          setMode("join");
+        }
+        if (parsed.p) {
+          setJoinPassword(String(parsed.p));
+        }
+      } catch {
+        // Некорректный start_param игнорируем
+      }
+    }
+
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get("room");
     const pwdParam = params.get("pwd");
