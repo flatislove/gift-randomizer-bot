@@ -36,8 +36,20 @@ interface RoomState {
   cases: MatrixCaseItem[];
 }
 
+const ROOM_UNAVAILABLE_MESSAGE = "Комната не найдена, либо розыгрыш завершен";
+
+function formatRoomStatusBadge(status: RoomState["status"]): string {
+  if (status === "lobby") {
+    return "Розыгрыш · Ожидание старта";
+  }
+  if (status === "active") {
+    return "Розыгрыш · Идёт розыгрыш";
+  }
+  return "Розыгрыш · Завершён";
+}
+
 export default function App() {
-  const [mode, setMode] = useState<"create" | "room">("create");
+  const [mode, setMode] = useState<"create" | "room" | "unavailable">("create");
   const [room, setRoom] = useState<RoomState | null>(null);
   const [errorText, setErrorText] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
@@ -49,10 +61,16 @@ export default function App() {
     "X-Telegram-Init-Data": getTelegramInitData(),
   });
 
+  const markRoomUnavailable = () => {
+    setRoom(null);
+    setMode("unavailable");
+    setErrorText(ROOM_UNAVAILABLE_MESSAGE);
+  };
+
   const joinWithCredentials = async (codeValue: string, passwordValue: string) => {
     const normalizedCode = codeValue.trim().toUpperCase();
     if (!normalizedCode || !passwordValue.trim()) {
-      setErrorText("Некорректная кнопка приглашения");
+      markRoomUnavailable();
       return;
     }
 
@@ -69,7 +87,11 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось войти в комнату");
+        if (response.status === 404 || response.status === 400) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось войти в комнату");
+        }
         return;
       }
       setRoom(data);
@@ -89,6 +111,9 @@ export default function App() {
         },
       });
       if (response.status === 404) {
+        if (room?.status !== "finished") {
+          markRoomUnavailable();
+        }
         return false;
       }
       if (!response.ok) {
@@ -124,7 +149,7 @@ export default function App() {
       }
     }, 2000);
     return () => window.clearInterval(intervalId);
-  }, [mode, room?.roomId]);
+  }, [mode, room?.roomId, room?.status]);
 
   useEffect(() => {
     if (justOpenedCase === null) {
@@ -198,7 +223,11 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось обновить очередь");
+        if (response.status === 404) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось обновить очередь");
+        }
         return;
       }
       setRoom(data);
@@ -225,7 +254,11 @@ export default function App() {
       );
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось исключить участника");
+        if (response.status === 404) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось исключить участника");
+        }
         return;
       }
       setRoom(data);
@@ -249,7 +282,11 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось начать розыгрыш");
+        if (response.status === 404) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось начать розыгрыш");
+        }
         return;
       }
       setRoom(data);
@@ -273,7 +310,11 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось завершить розыгрыш");
+        if (response.status === 404) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось завершить розыгрыш");
+        }
         return;
       }
       setRoom(data);
@@ -298,7 +339,11 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setErrorText(data.detail || "Не удалось открыть кейс");
+        if (response.status === 404) {
+          markRoomUnavailable();
+        } else {
+          setErrorText(data.detail || "Не удалось открыть кейс");
+        }
         return;
       }
       setJustOpenedCase(caseNumber);
@@ -339,14 +384,7 @@ export default function App() {
           <section className="panel room-meta">
             <div>
               <div className="room-code-line">
-                <span>Розыгрыш</span>
-                <span className="status-pill">
-                  {room.status === "lobby"
-                    ? "Ожидание старта"
-                    : room.status === "active"
-                      ? "Идёт розыгрыш"
-                      : "Завершён"}
-                </span>
+                <span className="status-pill">{formatRoomStatusBadge(room.status)}</span>
               </div>
               <p className="panel-note">
                 Ведущий: {room.hostName} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
@@ -367,7 +405,7 @@ export default function App() {
             {room.isOrganizer && room.status === "active" && (
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-secondary btn-finish"
                 disabled={loading}
                 onClick={() => void handleFinishRaffle()}
               >
