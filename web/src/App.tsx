@@ -532,7 +532,7 @@ export default function App() {
                 </span>
               </div>
               <p className="panel-note">
-                Организатор: ID {room.organizerTelegramId} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+                Ведущий: {room.currentPlayer?.displayName} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
             </div>
 
@@ -562,7 +562,7 @@ export default function App() {
 
           {room.status === "finished" && (
             <section className="turn-bar finished-bar">
-              <strong>Розыгрыш завершён. Все участники открыли по одному кейсу.</strong>
+              <strong>Розыгрыш завершён.</strong>
             </section>
           )}
 
@@ -596,7 +596,7 @@ export default function App() {
                           : "ЗАКРЫТО"
                         : caseItem.hasPrize
                           ? "УСПЕХ"
-                          : "НЕУДАЧА"}
+                          : "ПУСТО"}
                     </span>
                   </div>
 
@@ -620,7 +620,7 @@ export default function App() {
                         </>
                       ) : (
                         <>
-                          <strong className="slot-fail-title">Неудача</strong>
+                          <strong className="slot-fail-title">Пусто</strong>
                           <span className="slot-winner">
                             Открыл: {getParticipantName(caseItem.openedByTelegramId)}
                           </span>
@@ -634,7 +634,7 @@ export default function App() {
           </section>
 
           <section className="panel">
-            <h2 className="section-heading">Очередь участников (Telegram ID)</h2>
+            <h2 className="section-heading">Участники</h2>
             <ol className="queue-list">
               {room.participants.map((member, idx) => {
                 const isTurnNow = room.status === "active" && idx === room.currentTurnIndex;
@@ -647,7 +647,7 @@ export default function App() {
                       <strong>#{idx + 1}</strong>
                       <span>{member.displayName}</span>
                       <code>{member.telegramId}</code>
-                      {member.isOrganizer && <span className="org-tag">Организатор</span>}
+                      {member.isOrganizer && <span className="org-tag">Ведущий</span>}
                     </div>
 
                     <div className="queue-right">

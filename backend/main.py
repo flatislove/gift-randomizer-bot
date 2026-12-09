@@ -466,7 +466,7 @@ async def reorder_queue(
     if not room:
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != tg_user["telegram_id"]:
-        raise HTTPException(status_code=403, detail="Менять очередь может только организатор")
+        raise HTTPException(status_code=403, detail="Менять очередь может только ведущий")
     if room.status != "lobby":
         raise HTTPException(status_code=400, detail="Изменить очередь можно только до старта розыгрыша")
 
@@ -554,7 +554,7 @@ async def start_room(
     if not room:
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if room.creator_telegram_id != tg_user["telegram_id"]:
-        raise HTTPException(status_code=403, detail="Запустить розыгрыш может только организатор")
+        raise HTTPException(status_code=403, detail="Запустить розыгрыш может только ведущий")
     if room.status != "lobby":
         raise HTTPException(status_code=400, detail="Розыгрыш уже запущен или завершён")
 
