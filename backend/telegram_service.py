@@ -3,6 +3,7 @@ from typing import Any
 
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
+from aiogram.methods import TelegramMethod
 from aiogram.types import (
     BotCommand,
     InlineKeyboardButton,
@@ -16,6 +17,15 @@ from backend.security import build_room_invite_url
 
 bot = Bot(token=BOT_TOKEN) if BOT_TOKEN else None
 dp = Dispatcher()
+
+
+class _SendRichMessageMethod(TelegramMethod[Any]):
+    __returning__: Any = Any
+    __api_method__: str = "sendRichMessage"
+
+    chat_id: int | str
+    rich_message: dict[str, Any]
+    reply_markup: dict[str, Any] | None = None
 
 
 def _create_button_payload(
@@ -53,24 +63,28 @@ def _build_create_app_keyboard() -> InlineKeyboardMarkup | None:
     )
 
 
-async def _send_rich_message(
+async def _send_rich_payload(
     chat_id: int,
-    rich_html: str,
+    rich_message_payload: dict[str, Any],
     plain_fallback: str,
     reply_markup: InlineKeyboardMarkup | None = None,
 ) -> None:
     if not bot:
         return
 
-    payload: dict[str, Any] = {
-        "chat_id": chat_id,
-        "rich_message": {"html": rich_html},
-    }
-    if reply_markup is not None:
-        payload["reply_markup"] = reply_markup.model_dump(mode="json", exclude_none=True)
+    markup_dict = (
+        reply_markup.model_dump(mode="json", exclude_none=True)
+        if reply_markup is not None
+        else None
+    )
 
     try:
-        await bot.session("sendRichMessage", payload)
+        method = _SendRichMessageMethod(
+            chat_id=chat_id,
+            rich_message=rich_message_payload,
+            reply_markup=markup_dict,
+        )
+        await bot(method)
         return
     except Exception:
         pass
@@ -97,9 +111,9 @@ async def _send_rules_message(message: types.Message) -> None:
         "4. Розыгрыш идёт строго по очереди: <b>1 участник — 1 кейс</b>.\n"
         "5. После завершения все участники видят итоги, ведущий получает отчёт в личку, а комната удаляется из базы."
     )
-    await _send_rich_message(
+    await _send_rich_payload(
         chat_id=message.chat.id,
-        rich_html=RULES_RICH_HTML,
+        rich_message_payload={"html": RULES_RICH_HTML},
         plain_fallback=plain_rules,
         reply_markup=_build_create_app_keyboard(),
     )
@@ -165,22 +179,38 @@ async def send_organizer_invite(
             ]
         )
 
-    await _send_rich_message(
+    await _send_rich_payload(
         chat_id=organizer_telegram_id,
-        rich_html=rich_html,
+        rich_message_payload={"html": rich_html},
         plain_fallback=plain_text,
         reply_markup=reply_markup,
     )
 
 
-def _build_rich_table_report_html(
+def _cell(text: str) -> dict[str, Any]:
+    return {
+        "type": "paragraph",
+        "text": [{"type": "text", "text": text}],
+    }
+
+
+def _build_finished_report_blocks_and_fallback(
     host_name: str,
     participants: list[RoomParticipant],
     cases: list[RoomCase],
-) -> tuple[str, str]:
+) -> tuple[dict[str, Any], str]:
     cases_by_num = {c.case_number: c for c in cases}
-    body_rows: list[str] = []
-    plain_lines: list[str] = [f"<b>Отчёт по розыгрышу</b> · Ведущий: <b>{html.escape(host_name)}</b>", ""]
+
+    table_rows: list[list[dict[str, Any]]] = [
+        [_cell("Участник"), _cell("Кейс"), _cell("Результат")]
+    ]
+    plain_lines: list[str] = [
+        f"<b>Отчёт по розыгрышу</b> · Ведущий: <b>{html.escape(host_name)}</b>",
+        "",
+    ]
+
+    prizes_count = 0
+    empty_count = 0
 
     for member in participants:
         case_label = (
@@ -193,41 +223,91 @@ def _build_rich_table_report_html(
         )
 
         if chosen_case and chosen_case.has_prize and chosen_case.prize_title:
+            prizes_count += 1
             outcome = (
                 f"{chosen_case.prize_title} — {chosen_case.prize_description}"
                 if chosen_case.prize_description
                 else chosen_case.prize_title
             )
         elif member.picked_case_number is not None:
+            empty_count += 1
             outcome = "Пусто"
         else:
             outcome = "Не участвовал"
 
-        body_rows.append(
-            "<tr>"
-            f"<td>{html.escape(member.display_name)}</td>"
-            f"<td>{html.escape(case_label)}</td>"
-            f"<td>{html.escape(outcome)}</td>"
-            "</tr>"
+        table_rows.append(
+            [_cell(member.display_name), _cell(case_label), _cell(outcome)]
         )
         plain_lines.append(
             f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
         )
 
-    table_html = (
-        "<table>"
-        "<thead>"
-        "<tr><th>Участник</th><th>Кейс</th><th>Результат</th></tr>"
-        "</thead>"
-        f"<tbody>{''.join(body_rows)}</tbody>"
-        "</table>"
-    )
-    rich_html = (
-        f"<h3>Отчёт по розыгрышу</h3>"
-        f"<p>Ведущий: <b>{html.escape(host_name)}</b></p>"
-        f"{table_html}"
-    )
-    return rich_html, "\n".join(plain_lines)
+    # Демонстрация различных Rich-блоков (10.2–10.5):
+    # заголовок секции, компактная таблица, разделитель, раскрывающийся спойлер и блок кода
+    demo_summary_lines = [
+        f"Участников: {len(participants)}",
+        f"Выдано призов: {prizes_count}",
+        f"Пустых кейсов открыто: {empty_count}",
+        f"Всего кейсов в комнате: {len(cases)}",
+    ]
+
+    rich_blocks: list[dict[str, Any]] = [
+        {
+            "type": "section_heading",
+            "text": [{"type": "text", "text": "Итоги розыгрыша"}],
+        },
+        {
+            "type": "paragraph",
+            "text": [
+                {"type": "text", "text": "Ведущий: "},
+                {"type": "text", "text": host_name, "style": "bold"},
+            ],
+        },
+        {
+            "type": "table",
+            "is_compact": True,
+            "rows": table_rows,
+        },
+        {
+            "type": "divider",
+        },
+        {
+            "type": "expandable_block_quotation",
+            "blocks": [
+                {
+                    "type": "paragraph",
+                    "text": [
+                        {
+                            "type": "text",
+                            "text": "Сводка сессии (демо раскрывающегося блока с вложенными блоками):",
+                        }
+                    ],
+                },
+                {
+                    "type": "list",
+                    "is_ordered": False,
+                    "items": [
+                        {
+                            "blocks": [
+                                {
+                                    "type": "paragraph",
+                                    "text": [{"type": "text", "text": line}],
+                                }
+                            ]
+                        }
+                        for line in demo_summary_lines
+                    ],
+                },
+            ],
+        },
+        {
+            "type": "preformatted",
+            "language": "text",
+            "text": "\n".join(demo_summary_lines),
+        },
+    ]
+
+    return {"blocks": rich_blocks}, "\n".join(plain_lines)
 
 
 async def send_finished_report_to_host(
@@ -238,9 +318,11 @@ async def send_finished_report_to_host(
 ) -> None:
     if not bot:
         return
-    report_html, plain_report = _build_rich_table_report_html(host_name, participants, cases)
-    await _send_rich_message(
+    report_payload, plain_report = _build_finished_report_blocks_and_fallback(
+        host_name, participants, cases
+    )
+    await _send_rich_payload(
         chat_id=organizer_telegram_id,
-        rich_html=report_html,
+        rich_message_payload=report_payload,
         plain_fallback=plain_report,
     )
