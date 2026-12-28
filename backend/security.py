@@ -61,6 +61,12 @@ def build_room_invite_url(room_code: str, password: str) -> str | None:
     return f"https://t.me/{clean_username}?startapp={start_param}"
 
 
+def _calc_hmac_hex(bot_token: str, pairs: dict[str, str]) -> str:
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret_key = hmac.new(b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256).digest()
+    return hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 def verify_telegram_init_data(
     init_data: str | None,
     max_age_seconds: int = MAX_INIT_DATA_AGE_SECONDS,
@@ -71,32 +77,42 @@ def verify_telegram_init_data(
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="BOT_TOKEN не настроен")
 
-    parsed = dict(
-        urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=False)
-    )
-    received_hash = parsed.pop("hash", None)
-    parsed.pop("signature", None)
-    if not received_hash or not isinstance(received_hash, str):
-        logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(parsed.keys()))
+    raw_pairs: dict[str, str] = {}
+    for chunk in init_data.split("&"):
+        if not chunk or "=" not in chunk:
+            continue
+        key, val = chunk.split("=", 1)
+        raw_pairs[key] = val
+
+    received_hash = raw_pairs.pop("hash", None)
+    raw_pairs.pop("signature", None)
+    if not received_hash:
+        logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(raw_pairs.keys()))
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
 
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
-    calculated_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+    # 1) Проверка по сырым (percent-encoded) значениям
+    raw_hmac = _calc_hmac_hex(BOT_TOKEN, raw_pairs)
+    is_valid = hmac.compare_digest(raw_hmac, received_hash)
 
-    if not hmac.compare_digest(calculated_hash, received_hash):
+    # 2) Fallback на декодированные значения (если клиент прислал уже unquoted строку)
+    decoded_pairs = {k: urllib.parse.unquote_plus(v) for k, v in raw_pairs.items()}
+    if not is_valid:
+        decoded_hmac = _calc_hmac_hex(BOT_TOKEN, decoded_pairs)
+        is_valid = hmac.compare_digest(decoded_hmac, received_hash)
+
+    if not is_valid:
         bot_id = BOT_TOKEN.split(":", 1)[0]
         logger.warning(
             "INIT_DATA_401 | reason=bad_hash bot_id=%s hash_len=%s auth_date=%s has_user=%s keys=%s",
             bot_id,
             len(received_hash),
-            parsed.get("auth_date"),
-            "user" in parsed,
-            sorted(parsed.keys()),
+            decoded_pairs.get("auth_date"),
+            "user" in decoded_pairs,
+            sorted(decoded_pairs.keys()),
         )
         raise HTTPException(status_code=401, detail="Неверная подпись Telegram initData")
 
-    auth_date_raw = parsed.get("auth_date")
+    auth_date_raw = decoded_pairs.get("auth_date")
     if auth_date_raw is not None and max_age_seconds > 0:
         try:
             auth_date = int(auth_date_raw)
@@ -119,7 +135,7 @@ def verify_telegram_init_data(
             )
             raise HTTPException(status_code=401, detail="Сессия initData устарела, перезапустите приложение")
 
-    user_raw = parsed.get("user")
+    user_raw = decoded_pairs.get("user")
     if not user_raw:
         logger.warning("INIT_DATA_401 | reason=missing_user")
         raise HTTPException(status_code=401, detail="В initData отсутствуют данные пользователя")
