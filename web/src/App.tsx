@@ -370,6 +370,11 @@ export default function App() {
   };
 
   const hostParticipates = room?.hostParticipates !== false;
+  const activeParticipantsCount = room
+    ? room.participants.filter((item) =>
+        hostParticipates ? item.inActiveQueue !== false : !(item.isOrganizer && item.inActiveQueue === false) && item.inActiveQueue !== false,
+      ).length
+    : 0;
 
   return (
     <div className="screen-wrap dark-forced">
@@ -405,7 +410,7 @@ export default function App() {
               <p className="panel-note">
                 Ведущий: {room.hostName}
                 {!hostParticipates ? " (вне списка)" : ""} · Участников:{" "}
-                {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+                {activeParticipantsCount} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
             </div>
 
@@ -413,7 +418,7 @@ export default function App() {
               <button
                 type="button"
                 className="btn-primary btn-participate btn-green"
-                disabled={loading || room.participants.length === 0}
+                disabled={loading || activeParticipantsCount === 0}
                 onClick={() => void handleStartRaffle()}
               >
                 Начать розыгрыш
@@ -447,6 +452,7 @@ export default function App() {
             <FinishedResultsPanel
               participants={room.participants}
               cases={room.cases}
+              hostParticipates={hostParticipates}
             />
           )}
 
@@ -465,6 +471,7 @@ export default function App() {
             currentTurnIndex={room.currentTurnIndex}
             queueMode={room.queueMode}
             queueFirstX={room.queueFirstX}
+            hostParticipates={hostParticipates}
             isOrganizer={room.isOrganizer}
             loading={loading}
             onMoveParticipant={handleMoveParticipant}

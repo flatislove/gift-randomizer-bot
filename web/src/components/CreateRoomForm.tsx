@@ -7,18 +7,20 @@ export interface PrizeDraft {
   description: string;
 }
 
+export interface CreateRoomPayload {
+  inviteMessage: string;
+  maxParticipants: number;
+  totalCases: number;
+  hostParticipates: boolean;
+  queueMode: QueueMode;
+  queueFirstX: number | null;
+  prizes: PrizeDraft[];
+}
+
 interface CreateRoomFormProps {
   loading: boolean;
   onValidationError: (message: string) => void;
-  onSubmit: (payload: {
-    inviteMessage: string;
-    maxParticipants: number;
-    totalCases: number;
-    hostParticipates: boolean;
-    queueMode: QueueMode;
-    queueFirstX: number | null;
-    prizes: PrizeDraft[];
-  }) => Promise<void>;
+  onSubmit: (payload: CreateRoomPayload) => Promise<void>;
 }
 
 function clampCount(rawValue: string): number {
@@ -43,6 +45,9 @@ export function CreateRoomForm({
   const [prizeTitle, setPrizeTitle] = useState<string>("");
   const [prizeDescription, setPrizeDescription] = useState<string>("");
   const [prizesList, setPrizesList] = useState<PrizeDraft[]>([]);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const isBusy = loading || submitting;
 
   const handleMaxParticipantsChange = (nextMax: number) => {
     setMaxParticipants(nextMax);
@@ -85,6 +90,9 @@ export function CreateRoomForm({
   };
 
   const handleCreateClick = async () => {
+    if (isBusy) {
+      return;
+    }
     onValidationError("");
     if (prizesList.length > totalCases) {
       onValidationError("Подарков не может быть больше числа кейсов");
@@ -98,15 +106,21 @@ export function CreateRoomForm({
       onValidationError("Для режима «первые Х» укажите X от 1 до лимита участников");
       return;
     }
-    await onSubmit({
-      inviteMessage: inviteMessage.trim(),
-      maxParticipants,
-      totalCases,
-      hostParticipates,
-      queueMode,
-      queueFirstX: queueMode === "first_x" ? queueFirstX : null,
-      prizes: prizesList,
-    });
+
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        inviteMessage: inviteMessage.trim(),
+        maxParticipants,
+        totalCases,
+        hostParticipates,
+        queueMode,
+        queueFirstX: queueMode === "first_x" ? queueFirstX : null,
+        prizes: prizesList,
+      });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -118,7 +132,7 @@ export function CreateRoomForm({
         <textarea
           rows={3}
           value={inviteMessage}
-          disabled={loading}
+          disabled={isBusy}
           onChange={(e) => setInviteMessage(e.target.value)}
           placeholder="Напишите текст приглашения для участников..."
         />
@@ -132,7 +146,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={maxParticipants}
-            disabled={loading}
+            disabled={isBusy}
             onChange={(e) => handleMaxParticipantsChange(clampCount(e.target.value))}
           />
         </label>
@@ -144,7 +158,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={totalCases}
-            disabled={loading}
+            disabled={isBusy}
             onChange={(e) => handleTotalCasesChange(clampCount(e.target.value))}
           />
         </label>
@@ -154,7 +168,9 @@ export function CreateRoomForm({
         <div className="switch-copy">
           <strong>Участие ведущего</strong>
           <p className="panel-note">
-            Если выключено, ведущий не входит в список участников и не занимает слот из лимита.
+            {hostParticipates
+              ? "Ведущий входит в список участников и занимает слот из лимита."
+              : "Ведущий не входит в очередь, не занимает слот из лимита и не выбирает кейсы."}
           </p>
         </div>
         <button
@@ -163,7 +179,7 @@ export function CreateRoomForm({
           aria-checked={hostParticipates}
           aria-label="Участие ведущего"
           className={`toggle-slider ${hostParticipates ? "is-on" : ""}`}
-          disabled={loading}
+          disabled={isBusy}
           onClick={() => setHostParticipates((prev) => !prev)}
         >
           <span className="toggle-thumb" />
@@ -175,7 +191,7 @@ export function CreateRoomForm({
           <span>Режим очереди</span>
           <select
             value={queueMode}
-            disabled={loading}
+            disabled={isBusy}
             onChange={(e) => handleQueueModeChange(e.target.value as QueueMode)}
           >
             <option value="random">Рандом</option>
@@ -193,7 +209,7 @@ export function CreateRoomForm({
               min={1}
               max={maxParticipants}
               value={queueFirstX}
-              disabled={loading}
+              disabled={isBusy}
               onChange={(e) => {
                 const clamped = clampCount(e.target.value);
                 setQueueFirstX(Math.min(maxParticipants, clamped));
@@ -212,21 +228,21 @@ export function CreateRoomForm({
         <input
           type="text"
           value={prizeTitle}
-          disabled={loading}
+          disabled={isBusy}
           onChange={(e) => setPrizeTitle(e.target.value)}
           placeholder="Название подарка"
         />
         <textarea
           rows={2}
           value={prizeDescription}
-          disabled={loading}
+          disabled={isBusy}
           onChange={(e) => setPrizeDescription(e.target.value)}
           placeholder="Описание подарка"
         />
         <button
           type="button"
           className="btn-secondary"
-          disabled={loading}
+          disabled={isBusy}
           onClick={handleAddPrize}
         >
           Добавить подарок
@@ -243,7 +259,7 @@ export function CreateRoomForm({
                 <button
                   type="button"
                   className="btn-mini"
-                  disabled={loading}
+                  disabled={isBusy}
                   onClick={() => handleRemovePrize(idx)}
                 >
                   ✕
@@ -257,7 +273,7 @@ export function CreateRoomForm({
       <button
         type="button"
         className="btn-primary btn-participate btn-green"
-        disabled={loading}
+        disabled={isBusy}
         onClick={() => void handleCreateClick()}
       >
         Создать розыгрыш

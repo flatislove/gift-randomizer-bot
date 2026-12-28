@@ -15,6 +15,7 @@ interface ParticipantsQueueProps {
   currentTurnIndex: number;
   queueMode?: QueueMode;
   queueFirstX?: number | null;
+  hostParticipates?: boolean;
   isOrganizer: boolean;
   loading: boolean;
   onMoveParticipant: (index: number, delta: -1 | 1) => Promise<void>;
@@ -34,6 +35,7 @@ export function ParticipantsQueue({
   currentTurnIndex,
   queueMode = "join_order",
   queueFirstX = null,
+  hostParticipates,
   isOrganizer,
   loading,
   onMoveParticipant,
@@ -48,14 +50,21 @@ export function ParticipantsQueue({
       ? queueFirstX
       : participants.length;
 
+  const isMemberInActiveQueue = (member: QueueParticipantItem, idx: number): boolean => {
+    if (hostParticipates === false && member.isOrganizer) {
+      return false;
+    }
+    if (hasExplicitActiveFlags) {
+      return member.inActiveQueue !== false;
+    }
+    return queueMode !== "first_x" || idx < firstXLimit;
+  };
+
   const activeQueueIndices = participants
-    .map((member, idx) => {
-      const inActive = hasExplicitActiveFlags
-        ? member.inActiveQueue !== false
-        : queueMode !== "first_x" || idx < firstXLimit;
-      return { member, idx, inActive };
-    })
+    .map((member, idx) => ({ member, idx, inActive: isMemberInActiveQueue(member, idx) }))
     .filter(({ inActive }) => inActive);
+
+  const activeCount = activeQueueIndices.length;
 
   const activeTurnMemberIdx =
     status === "active" &&
@@ -67,7 +76,7 @@ export function ParticipantsQueue({
   return (
     <section className="panel" aria-label="Очередь участников">
       <div className="section-header-row">
-        <h2 className="section-heading">Участники ({participants.length})</h2>
+        <h2 className="section-heading">Участники ({activeCount})</h2>
         <span className="mode-badge">
           {modeLabel}
           {queueMode === "first_x" && queueFirstX ? ` (${queueFirstX})` : ""}
@@ -79,12 +88,16 @@ export function ParticipantsQueue({
       ) : (
         <ol className="queue-list">
           {participants.map((member, idx) => {
-            const isInActiveQueue = hasExplicitActiveFlags
-              ? member.inActiveQueue !== false
-              : queueMode !== "first_x" || idx < firstXLimit;
+            const isInActiveQueue = isMemberInActiveQueue(member, idx);
+            const isNonPlayingHost = member.isOrganizer && !isInActiveQueue;
             const isTurnNow =
               status === "active" && isInActiveQueue && idx === activeTurnMemberIdx;
             const displayName = member.displayName.trim() || "Участник";
+
+            const activePosition = activeQueueIndices.findIndex(
+              (entry) => entry.idx === idx,
+            );
+            const orderLabel = isInActiveQueue ? `#${activePosition + 1}` : "—";
 
             return (
               <li
@@ -98,11 +111,16 @@ export function ParticipantsQueue({
                 }
               >
                 <div className="queue-person">
-                  <strong>#{idx + 1}</strong>
+                  <strong>{orderLabel}</strong>
                   <span>{displayName}</span>
                   {member.isOrganizer && <span className="org-tag">Ведущий</span>}
-                  {!isInActiveQueue && (
-                    <span className="skipped-tag">Вне первых {firstXLimit}</span>
+                  {isNonPlayingHost ? (
+                    <span className="skipped-tag">Не участвует</span>
+                  ) : (
+                    !isInActiveQueue &&
+                    queueMode === "first_x" && (
+                      <span className="skipped-tag">Вне первых {firstXLimit}</span>
+                    )
                   )}
                 </div>
 
@@ -111,19 +129,21 @@ export function ParticipantsQueue({
                     <span className="picked-tag">Кейс #{member.pickedCaseNumber}</span>
                   ) : isTurnNow ? (
                     <span className="now-tag">Ходит сейчас</span>
+                  ) : isNonPlayingHost ? (
+                    <span className="wait-tag">Наблюдает</span>
                   ) : !isInActiveQueue ? (
                     <span className="wait-tag">Вне очереди</span>
                   ) : (
                     <span className="wait-tag">Ждёт</span>
                   )}
 
-                  {isOrganizer && status === "lobby" && (
+                  {isOrganizer && status === "lobby" && isInActiveQueue && (
                     <div className="order-controls">
                       <button
                         type="button"
                         className="btn-mini"
                         aria-label={`Поднять ${displayName}`}
-                        disabled={idx === 0 || loading}
+                        disabled={activePosition <= 0 || loading}
                         onClick={() => void onMoveParticipant(idx, -1)}
                       >
                         ↑
@@ -132,7 +152,7 @@ export function ParticipantsQueue({
                         type="button"
                         className="btn-mini"
                         aria-label={`Опустить ${displayName}`}
-                        disabled={idx === participants.length - 1 || loading}
+                        disabled={activePosition >= activeQueueIndices.length - 1 || loading}
                         onClick={() => void onMoveParticipant(idx, 1)}
                       >
                         ↓

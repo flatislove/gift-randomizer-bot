@@ -2,6 +2,8 @@ export interface ResultParticipant {
   telegramId: number;
   displayName: string;
   pickedCaseNumber: number | null;
+  isOrganizer?: boolean;
+  inActiveQueue?: boolean;
 }
 
 export interface ResultCase {
@@ -15,12 +17,27 @@ export interface ResultCase {
 interface FinishedResultsPanelProps {
   participants: ResultParticipant[];
   cases: ResultCase[];
+  hostParticipates?: boolean;
+}
+
+function isNonPlayingHost(
+  member: ResultParticipant,
+  hostParticipates?: boolean,
+): boolean {
+  if (hostParticipates === false && member.isOrganizer) {
+    return true;
+  }
+  return member.inActiveQueue === false && member.pickedCaseNumber === null;
 }
 
 function formatOutcome(
   member: ResultParticipant,
   casesByNumber: Map<number, ResultCase>,
+  hostParticipates?: boolean,
 ): string {
+  if (isNonPlayingHost(member, hostParticipates)) {
+    return "Ведущий (вне участия)";
+  }
   if (member.pickedCaseNumber === null) {
     return "Не участвовал";
   }
@@ -39,19 +56,27 @@ function formatOutcome(
 export function FinishedResultsPanel({
   participants,
   cases,
+  hostParticipates,
 }: FinishedResultsPanelProps) {
   const casesByNumber = new Map<number, ResultCase>(
     cases.map((item) => [item.caseNumber, item]),
   );
 
+  const playingParticipants = participants.filter(
+    (member) => !isNonPlayingHost(member, hostParticipates),
+  );
+  const nonPlayingHosts = participants.filter((member) =>
+    isNonPlayingHost(member, hostParticipates),
+  );
+
   return (
     <section className="panel results-panel" aria-label="Итоги розыгрыша">
       <h2 className="section-heading">Розыгрыш завершён — итоги участников</h2>
-      {participants.length === 0 ? (
+      {playingParticipants.length === 0 ? (
         <p className="panel-note">Участников не было.</p>
       ) : (
         <ul className="results-list">
-          {participants.map((member) => {
+          {playingParticipants.map((member) => {
             const chosenCase =
               member.pickedCaseNumber !== null
                 ? casesByNumber.get(member.pickedCaseNumber)
@@ -74,12 +99,33 @@ export function FinishedResultsPanel({
                   )}
                 </div>
                 <span className="result-outcome">
-                  {formatOutcome(member, casesByNumber)}
+                  {formatOutcome(member, casesByNumber, hostParticipates)}
                 </span>
               </li>
             );
           })}
         </ul>
+      )}
+
+      {nonPlayingHosts.length > 0 && (
+        <div className="results-host-note">
+          <h3 className="sub-heading">Ведущий</h3>
+          <ul className="results-list">
+            {nonPlayingHosts.map((host) => {
+              const displayName = host.displayName.trim() || "Ведущий";
+              return (
+                <li key={host.telegramId} className="result-row result-neutral">
+                  <div className="result-person">
+                    <strong>{displayName}</strong>
+                  </div>
+                  <span className="result-outcome">
+                    {formatOutcome(host, casesByNumber, hostParticipates)}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

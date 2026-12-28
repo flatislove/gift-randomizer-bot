@@ -46,11 +46,18 @@ def _active_queue_participants(
     room: Room,
     participants: list[RoomParticipant],
 ) -> list[RoomParticipant]:
+    host_participates = bool(getattr(room, "host_participates", True))
+    eligible = (
+        participants
+        if host_participates
+        else [p for p in participants if p.telegram_id != room.creator_telegram_id]
+    )
+
     mode = getattr(room, "queue_mode", "join_order") or "join_order"
     if mode == "first_x":
-        limit = max(1, getattr(room, "queue_first_x", None) or len(participants))
-        return participants[:limit]
-    return participants
+        limit = max(1, getattr(room, "queue_first_x", None) or len(eligible))
+        return eligible[:limit]
+    return eligible
 
 
 def serialize_room(
@@ -122,6 +129,7 @@ def serialize_room(
         and has_closed_cases
         and current_player is not None
         and current_player["telegramId"] == viewer_telegram_id
+        and viewer_telegram_id in eligible_ids
     )
 
     return {
@@ -333,8 +341,11 @@ async def join_room_service(
     )
     participants = list(participants_res.scalars().all())
 
+    host_participates = bool(getattr(room, "host_participates", True))
+    is_host_non_playing = telegram_id == room.creator_telegram_id and not host_participates
+
     already_in = any(p.telegram_id == telegram_id for p in participants)
-    if not already_in:
+    if not already_in and not is_host_non_playing:
         if room.status != "lobby":
             raise HTTPException(status_code=400, detail="Розыгрыш уже начат или завершён")
         if len(participants) >= room.max_participants:
@@ -498,14 +509,15 @@ async def start_room_service(
         .order_by(RoomParticipant.queue_order.asc(), RoomParticipant.id.asc())
     )
     participants = list(participants_res.scalars().all())
-    if not participants:
-        raise HTTPException(status_code=400, detail="В комнате нет участников")
-    if len(participants) > room.total_cases:
+    eligible = _active_queue_participants(room, participants)
+    if not eligible:
+        raise HTTPException(status_code=400, detail="В комнате нет участников для розыгрыша")
+    if len(eligible) > room.total_cases:
         raise HTTPException(status_code=400, detail="Участников больше, чем кейсов")
 
     mode = getattr(room, "queue_mode", "join_order") or "join_order"
     if mode == "random":
-        shuffled_ids = [p.telegram_id for p in participants]
+        shuffled_ids = [p.telegram_id for p in eligible]
         random.shuffle(shuffled_ids)
         by_tg_id = {p.telegram_id: p for p in participants}
         for idx, tg_id in enumerate(shuffled_ids):
