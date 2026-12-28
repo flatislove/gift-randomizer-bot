@@ -10,9 +10,13 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from backend.config import BOT_TOKEN, BOT_USERNAME, PASSWORD_SALT, WEBAPP_SHORT_NAME
-
-MAX_INIT_DATA_AGE_SECONDS = 86400
+from backend.config import (
+    BOT_TOKEN,
+    BOT_USERNAME,
+    MAX_INIT_DATA_AGE_SECONDS,
+    PASSWORD_SALT,
+    WEBAPP_SHORT_NAME,
+)
 
 
 def hash_password(password: str) -> str:
@@ -20,6 +24,8 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
+    if not password or not password_hash:
+        return False
     return hmac.compare_digest(hash_password(password), password_hash)
 
 
@@ -33,17 +39,23 @@ def generate_secret_password() -> str:
 
 
 def encode_start_param(room_code: str, password: str) -> str:
-    payload = json.dumps({"r": room_code, "p": password}, separators=(",", ":")).encode("utf-8")
+    payload = json.dumps(
+        {"r": room_code.strip().upper(), "p": password},
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
     return "g_" + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
 
 
 def build_room_invite_url(room_code: str, password: str) -> str | None:
-    if not BOT_USERNAME:
+    clean_username = BOT_USERNAME.strip().lstrip("@")
+    if not clean_username:
         return None
     start_param = encode_start_param(room_code, password)
-    if WEBAPP_SHORT_NAME:
-        return f"https://t.me/{BOT_USERNAME}/{WEBAPP_SHORT_NAME}?startapp={start_param}"
-    return f"https://t.me/{BOT_USERNAME}?startapp={start_param}"
+    clean_short_name = WEBAPP_SHORT_NAME.strip("/")
+    if clean_short_name:
+        return f"https://t.me/{clean_username}/{clean_short_name}?startapp={start_param}"
+    return f"https://t.me/{clean_username}?startapp={start_param}"
 
 
 def verify_telegram_init_data(
@@ -55,8 +67,11 @@ def verify_telegram_init_data(
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="BOT_TOKEN не настроен")
 
-    parsed = dict(urllib.parse.parse_qsl(init_data, strict_parsing=False))
+    parsed = dict(
+        urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=False)
+    )
     received_hash = parsed.pop("hash", None)
+    parsed.pop("signature", None)
     if not received_hash:
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
 
@@ -73,7 +88,10 @@ def verify_telegram_init_data(
             auth_date = int(auth_date_raw)
         except ValueError as exc:
             raise HTTPException(status_code=401, detail="Некорректный auth_date в initData") from exc
-        if int(time.time()) - auth_date > max_age_seconds:
+        now = int(time.time())
+        if auth_date > now + 300:
+            raise HTTPException(status_code=401, detail="Некорректное время auth_date в initData")
+        if now - auth_date > max_age_seconds:
             raise HTTPException(status_code=401, detail="Сессия initData устарела, перезапустите приложение")
 
     user_raw = parsed.get("user")

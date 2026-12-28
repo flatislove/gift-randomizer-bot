@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.config import STALE_ROOM_DAYS
 from backend.db import Room, RoomCase, RoomParticipant
 from backend.security import generate_room_code, generate_secret_password, hash_password, verify_password
 from backend.telegram_service import send_finished_report_to_host, send_organizer_invite
@@ -14,7 +15,7 @@ from backend.telegram_service import send_finished_report_to_host, send_organize
 logger = logging.getLogger("gift_randomizer.rooms")
 
 ALLOWED_QUEUE_MODES = {"random", "custom", "join_order", "first_x"}
-STALE_ROOM_TTL = timedelta(days=7)
+STALE_ROOM_TTL = timedelta(days=STALE_ROOM_DAYS)
 
 
 async def _load_room_bundle(
@@ -58,6 +59,7 @@ def serialize_room(
     cases: list[RoomCase],
     viewer_telegram_id: int,
 ) -> dict[str, Any]:
+    host_participates = bool(getattr(room, "host_participates", True))
     queue_mode = getattr(room, "queue_mode", "join_order") or "join_order"
     queue_first_x = getattr(room, "queue_first_x", None)
     eligible_participants = _active_queue_participants(room, participants)
@@ -125,6 +127,7 @@ def serialize_room(
     return {
         "roomId": room.id,
         "hostName": host_name,
+        "hostParticipates": host_participates,
         "isOrganizer": room.creator_telegram_id == viewer_telegram_id,
         "isMember": is_member,
         "maxParticipants": room.max_participants,
@@ -211,6 +214,7 @@ async def create_room_service(
     prizes: list[dict[str, str]],
     queue_mode: str = "join_order",
     queue_first_x: int | None = None,
+    host_participates: bool = True,
 ) -> dict[str, Any]:
     normalized_mode = (queue_mode or "join_order").strip().lower()
     if normalized_mode not in ALLOWED_QUEUE_MODES:
@@ -249,6 +253,8 @@ async def create_room_service(
         "status": "lobby",
         "current_turn_index": 0,
     }
+    if hasattr(Room, "host_participates"):
+        room_kwargs["host_participates"] = bool(host_participates)
     if hasattr(Room, "queue_mode"):
         room_kwargs["queue_mode"] = normalized_mode
     if hasattr(Room, "queue_first_x"):
@@ -257,14 +263,15 @@ async def create_room_service(
     room = Room(**room_kwargs)
     session.add(room)
 
-    organizer_participant = RoomParticipant(
-        room_id=room_code,
-        telegram_id=organizer_id,
-        display_name=organizer_name,
-        queue_order=0,
-        picked_case_number=None,
-    )
-    session.add(organizer_participant)
+    if host_participates:
+        organizer_participant = RoomParticipant(
+            room_id=room_code,
+            telegram_id=organizer_id,
+            display_name=organizer_name,
+            queue_order=0,
+            picked_case_number=None,
+        )
+        session.add(organizer_participant)
 
     slots: list[dict[str, Any] | None] = list(prizes) + [None] * (total_cases - len(prizes))
     random.shuffle(slots)
@@ -425,6 +432,12 @@ async def remove_participant_service(
     if removed_index is None:
         raise HTTPException(status_code=404, detail="Участник не найден в комнате")
 
+    prev_eligible = _active_queue_participants(room, participants)
+    removed_eligible_index = next(
+        (idx for idx, p in enumerate(prev_eligible) if p.telegram_id == target_telegram_id),
+        None,
+    )
+
     remaining = [p for idx, p in enumerate(participants) if idx != removed_index]
     await session.execute(
         delete(RoomParticipant).where(
@@ -438,9 +451,9 @@ async def remove_participant_service(
 
     eligible_remaining = _active_queue_participants(room, remaining)
     should_finish = False
-    if removed_index < room.current_turn_index:
+    if removed_eligible_index is not None and removed_eligible_index < room.current_turn_index:
         room.current_turn_index = max(0, room.current_turn_index - 1)
-    elif room.current_turn_index >= len(eligible_remaining):
+    if room.current_turn_index >= len(eligible_remaining):
         room.current_turn_index = len(eligible_remaining)
         if room.status == "active":
             should_finish = True
@@ -564,8 +577,9 @@ async def pick_case_service(
     await session.flush()
     _, updated_participants, updated_cases = await _load_room_bundle(session, code)
     no_closed_cases_left = not any(not c.is_opened for c in updated_cases)
+    queue_exhausted = next_index >= len(active_queue)
 
-    if no_closed_cases_left:
+    if no_closed_cases_left or queue_exhausted:
         return await _finalize_and_delete_room(
             session=session,
             room=room,

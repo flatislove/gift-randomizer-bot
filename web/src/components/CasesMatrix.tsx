@@ -37,14 +37,24 @@ export function CasesMatrix({
   getParticipantName,
   onPickCase,
 }: CasesMatrixProps) {
-  const columnsCount = resolveCasesColumns(cases.length);
+  const sortedCases = [...cases].sort((a, b) => a.caseNumber - b.caseNumber);
+  const columnsCount = resolveCasesColumns(sortedCases.length);
+
+  if (sortedCases.length === 0) {
+    return (
+      <section className="panel" aria-label="Матрица кейсов">
+        <p className="panel-note">Кейсов пока нет.</p>
+      </section>
+    );
+  }
 
   return (
     <section
+      aria-label="Матрица кейсов"
       className={`cases-matrix cases-cols-${columnsCount}`}
       style={{ gridTemplateColumns: `repeat(${columnsCount}, minmax(0, 1fr))` }}
     >
-      {cases.map((caseItem) => {
+      {sortedCases.map((caseItem) => {
         const canOpenThis = !caseItem.isOpened && canPick && !loading;
         const isJustOpened = caseItem.isOpened && justOpenedCase === caseItem.caseNumber;
         const stateClass = !caseItem.isOpened
@@ -55,17 +65,28 @@ export function CasesMatrix({
             ? "slot-opened slot-gold"
             : "slot-opened slot-red";
         const animClass = isJustOpened ? " reveal-animate" : "";
+        const openerName = getParticipantName(caseItem.openedByTelegramId).trim();
+        const prizeTitle = caseItem.prizeTitle?.trim() || "Приз";
+        const prizeDescription = caseItem.prizeDescription?.trim() || "";
+
+        const ariaLabel = !caseItem.isOpened
+          ? `Кейс ${caseItem.caseNumber}, ${canOpenThis ? "доступен для открытия" : "закрыт"}`
+          : caseItem.hasPrize
+            ? `Кейс ${caseItem.caseNumber}, приз: ${prizeTitle}`
+            : `Кейс ${caseItem.caseNumber}, пусто`;
 
         return (
           <button
             key={caseItem.caseNumber}
             type="button"
+            aria-label={ariaLabel}
             className={`slot-card slot-compact ${stateClass}${animClass}`}
             disabled={!canOpenThis}
             onClick={() => {
-              if (canOpenThis) {
-                void onPickCase(caseItem.caseNumber);
+              if (!canOpenThis) {
+                return;
               }
+              void onPickCase(caseItem.caseNumber);
             }}
           >
             <div className="slot-top">
@@ -91,20 +112,16 @@ export function CasesMatrix({
               <div className="slot-opened-content slot-opened-compact">
                 {caseItem.hasPrize ? (
                   <>
-                    <strong className="slot-prize-title">{caseItem.prizeTitle}</strong>
-                    {caseItem.prizeDescription && (
-                      <p className="slot-prize-desc">{caseItem.prizeDescription}</p>
+                    <strong className="slot-prize-title">{prizeTitle}</strong>
+                    {prizeDescription && (
+                      <p className="slot-prize-desc">{prizeDescription}</p>
                     )}
-                    <span className="slot-winner">
-                      {getParticipantName(caseItem.openedByTelegramId)}
-                    </span>
+                    {openerName && <span className="slot-winner">{openerName}</span>}
                   </>
                 ) : (
                   <>
                     <strong className="slot-fail-title">Пусто</strong>
-                    <span className="slot-winner">
-                      {getParticipantName(caseItem.openedByTelegramId)}
-                    </span>
+                    {openerName && <span className="slot-winner">{openerName}</span>}
                   </>
                 )}
               </div>

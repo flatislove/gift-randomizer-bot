@@ -8,10 +8,12 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, relationship
@@ -42,19 +44,44 @@ class Base(DeclarativeBase):
 
 class Room(Base):
     __tablename__ = "rooms"
+    __table_args__ = (
+        Index("ix_rooms_status_created_at", "status", "created_at"),
+    )
 
     id = Column(String(32), primary_key=True)
     password_hash = Column(String(255), nullable=False)
     creator_telegram_id = Column(BigInteger, nullable=False, index=True)
     max_participants = Column(Integer, nullable=False)
     total_cases = Column(Integer, nullable=False)
-    queue_mode = Column(String(20), nullable=False, default="join_order")  # random | custom | join_order | first_x
+    host_participates = Column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    queue_mode = Column(
+        String(20),
+        nullable=False,
+        default="join_order",
+        server_default=text("'join_order'"),
+    )  # random | custom | join_order | first_x
     queue_first_x = Column(Integer, nullable=True)
-    status = Column(String(20), nullable=False, default="lobby")  # lobby | active | finished
-    current_turn_index = Column(Integer, nullable=False, default=0)
+    status = Column(
+        String(20),
+        nullable=False,
+        default="lobby",
+        server_default=text("'lobby'"),
+    )  # lobby | active | finished
+    current_turn_index = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
+        server_default=text("NOW()"),
         nullable=False,
     )
 
@@ -126,6 +153,33 @@ class RoomCase(Base):
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(
+            text(
+                "ALTER TABLE rooms "
+                "ADD COLUMN IF NOT EXISTS host_participates BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE rooms "
+                "ADD COLUMN IF NOT EXISTS queue_mode VARCHAR(20) NOT NULL DEFAULT 'join_order'"
+            )
+        )
+        await conn.execute(
+            text("ALTER TABLE rooms ADD COLUMN IF NOT EXISTS queue_first_x INTEGER")
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE rooms "
+                "ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_rooms_status_created_at "
+                "ON rooms (status, created_at)"
+            )
+        )
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:

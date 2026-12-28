@@ -1,5 +1,6 @@
 import html
 import logging
+import re
 from typing import Any
 
 from aiogram import Bot, Dispatcher, types
@@ -13,7 +14,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
-from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML
+from backend.config import BOT_TOKEN, PUBLIC_BASE_URL, RULES_RICH_HTML, STALE_ROOM_DAYS
 from backend.db import RoomCase, RoomParticipant
 from backend.security import build_room_invite_url
 
@@ -26,9 +27,11 @@ RULES_ACCORDION_HTML = (
     "<h4>Правила работы бота</h4>"
     "<details open>"
     "<summary>1. Создание и настройки розыгрыша</summary>"
-    "<p>Ведущий задаёт число участников, число кейсов, подарки, текст приглашения и порядок очереди: "
+    "<p>Ведущий задаёт число участников, число кейсов, участие ведущего (при отказе он не входит в список и лимит), "
+    "подарки, текст приглашения и порядок очереди: "
     "<b>рандом</b>, <b>свой порядок</b>, <b>порядок присоединения</b> или <b>первые Х</b>.</p>"
-    "<p>При создании нового розыгрыша незакрытые комнаты старше недели автоматически удаляются из базы.</p>"
+    f"<p>При создании нового розыгрыша незакрытые комнаты старше {STALE_ROOM_DAYS} дн. "
+    "автоматически удаляются из базы.</p>"
     "</details>"
     "<details>"
     "<summary>2. Приглашение, вход и ход розыгрыша</summary>"
@@ -43,6 +46,14 @@ RULES_ACCORDION_HTML = (
     "</details>"
     "<blockquote>Подсказка: один ведущий может запускать сколько угодно розыгрышей подряд.</blockquote>"
 )
+
+_BLOCK_TAG_RE = re.compile(r"</?(?:details|summary|h[1-6]|p)(?:\s[^>]*)?>", re.IGNORECASE)
+
+
+def _rich_html_to_fallback_html(rich_html: str) -> str:
+    cleaned = _BLOCK_TAG_RE.sub("\n", rich_html)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
 
 
 def _create_button_payload(
@@ -104,9 +115,14 @@ async def _send_rich_or_html(
         logger.warning("RICH_SEND_ERR | tag=%s chat_id=%s reason=%r", tag, chat_id, exc)
 
     try:
+        text_payload = (
+            fallback_html
+            if fallback_html is not None
+            else _rich_html_to_fallback_html(rich_html)
+        )
         sent = await bot.send_message(
             chat_id=chat_id,
-            text=fallback_html if fallback_html is not None else rich_html,
+            text=text_payload,
             parse_mode="HTML",
             reply_markup=reply_markup,
         )
@@ -156,9 +172,10 @@ async def _send_welcome_rules_message(message: types.Message) -> None:
     rich_rules = RULES_ACCORDION_HTML or RULES_RICH_HTML
     plain_rules = (
         "<b>Правила работы бота</b>\n\n"
-        "1. Ведущий задаёт число участников, число кейсов, подарки, текст приглашения и режим очереди "
-        "(рандом, свой порядок, порядок присоединения, первые Х). Незакрытые комнаты старше недели "
-        "удаляются при создании нового розыгрыша.\n"
+        "1. Ведущий задаёт число участников, число кейсов, участие ведущего (при отказе он не входит в список и лимит), "
+        "подарки, текст приглашения и режим очереди "
+        "(рандом, свой порядок, порядок присоединения, первые Х). Незакрытые комнаты старше "
+        f"{STALE_ROOM_DAYS} дн. удаляются при создании нового розыгрыша.\n"
         "2. Бот отправляет ведущему сообщение с кнопкой <b>Участвовать</b>. Участники заходят по ссылке "
         "приглашения до старта и открывают закрытые кейсы (1 участник — 1 кейс).\n"
         "3. Розыгрыш завершается, когда не осталось закрытых кейсов или когда ведущий нажмёт "
@@ -256,41 +273,42 @@ def _build_finished_report_html_and_fallback(
         "",
     ]
 
-    for member in participants:
-        case_label = (
-            f"#{member.picked_case_number}" if member.picked_case_number is not None else "—"
-        )
-        chosen_case = (
-            cases_by_num.get(member.picked_case_number)
-            if member.picked_case_number is not None
-            else None
-        )
-
-        if chosen_case and chosen_case.has_prize and chosen_case.prize_title:
-            outcome = (
-                f"{chosen_case.prize_title} — {chosen_case.prize_description}"
-                if chosen_case.prize_description
-                else chosen_case.prize_title
+    if not participants:
+        table_rows.append(["—", "—", "Участников не было"])
+        plain_lines.append("Участников не было")
+    else:
+        for member in participants:
+            case_label = (
+                f"#{member.picked_case_number}" if member.picked_case_number is not None else "—"
             )
-        elif member.picked_case_number is not None:
-            outcome = "Пусто"
-        else:
-            outcome = "Не участвовал"
+            chosen_case = (
+                cases_by_num.get(member.picked_case_number)
+                if member.picked_case_number is not None
+                else None
+            )
 
-        table_rows.append([member.display_name, case_label, outcome])
-        plain_lines.append(
-            f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
-        )
+            if chosen_case and chosen_case.has_prize:
+                title = (chosen_case.prize_title or "").strip() or "Приз"
+                description = (chosen_case.prize_description or "").strip()
+                outcome = f"{title} — {description}" if description else title
+            elif member.picked_case_number is not None:
+                outcome = "Пусто"
+            else:
+                outcome = "Не участвовал"
 
-    table_html = _render_html_table(
-        caption=f"Итоги · Ведущий: {host_name}",
+            table_rows.append([member.display_name, case_label, outcome])
+            plain_lines.append(
+                f"• {html.escape(member.display_name)} ({html.escape(case_label)}): {html.escape(outcome)}"
+            )
+
+    rich_html = _render_html_table(
+        caption=f"Итоги розыгрыша · Ведущий: {host_name}",
         headers=["Участник", "Кейс", "Результат"],
         rows=table_rows,
         alignments=["left", "center", "left"],
         bordered=True,
         striped=True,
     )
-    rich_html = f"<h4>Отчёт по розыгрышу</h4>{table_html}"
     return rich_html, "\n".join(plain_lines)
 
 

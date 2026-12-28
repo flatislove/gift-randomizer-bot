@@ -27,14 +27,17 @@ export function getTelegramInitData(): string {
 }
 
 export function closeWebApp(): void {
-  window.Telegram?.WebApp?.close?.();
+  try {
+    window.Telegram?.WebApp?.close?.();
+  } catch {
+    // Ignore client close errors outside Telegram WebApp
+  }
 }
 
 function decodeBase64Utf8(base64UrlText: string): string {
-  let encoded = base64UrlText.replace(/-/g, "+").replace(/_/g, "/");
-  while (encoded.length % 4 !== 0) {
-    encoded += "=";
-  }
+  const normalized = base64UrlText.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+  const padLength = (4 - (normalized.length % 4)) % 4;
+  const encoded = normalized + "=".repeat(padLength);
   const binary = atob(encoded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
@@ -43,8 +46,16 @@ function decodeBase64Utf8(base64UrlText: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+function safeDecodeUriComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function parseStartParamCredentials(rawParam: string): InviteCredentials | null {
-  const cleanParam = rawParam.trim();
+  const cleanParam = safeDecodeUriComponent(rawParam).trim();
   if (!cleanParam || !cleanParam.startsWith("g_")) {
     return null;
   }
@@ -53,10 +64,11 @@ export function parseStartParamCredentials(rawParam: string): InviteCredentials 
     const parsed = JSON.parse(decodedText) as { r?: unknown; p?: unknown };
     if (typeof parsed.r === "string" && typeof parsed.p === "string") {
       const roomCode = parsed.r.trim().toUpperCase();
-      if (roomCode && parsed.p.length > 0) {
+      const password = parsed.p.trim();
+      if (roomCode && password.length > 0) {
         return {
           roomCode,
-          password: parsed.p,
+          password,
         };
       }
     }
@@ -67,6 +79,9 @@ export function parseStartParamCredentials(rawParam: string): InviteCredentials 
 }
 
 export function extractInviteCredentialsFromLocation(): InviteCredentials | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
   const params = new URLSearchParams(window.location.search);
   const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
 
@@ -80,7 +95,7 @@ export function extractInviteCredentialsFromLocation(): InviteCredentials | null
   const fromStartParam = parseStartParamCredentials(startParam);
 
   const queryCode = (params.get("room") || hashParams.get("room") || "").trim().toUpperCase();
-  const queryPwd = params.get("pwd") ?? hashParams.get("pwd") ?? "";
+  const queryPwd = (params.get("pwd") ?? hashParams.get("pwd") ?? "").trim();
 
   const resolvedCode = fromStartParam?.roomCode || queryCode;
   const resolvedPwd = fromStartParam?.password || queryPwd;
@@ -92,10 +107,28 @@ export function extractInviteCredentialsFromLocation(): InviteCredentials | null
 }
 
 export function applyDarkTheme(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
   const tgApp = window.Telegram?.WebApp;
-  tgApp?.ready?.();
-  tgApp?.expand?.();
-  tgApp?.setBackgroundColor?.("#0b0a14");
-  tgApp?.setHeaderColor?.("#0b0a14");
-  tgApp?.setBottomBarColor?.("#0b0a14");
+  if (!tgApp) {
+    return;
+  }
+  try {
+    tgApp.ready?.();
+    tgApp.expand?.();
+  } catch {
+    // Ignore unsupported lifecycle calls
+  }
+  for (const apply of [
+    () => tgApp.setBackgroundColor?.("#0b0a14"),
+    () => tgApp.setHeaderColor?.("#0b0a14"),
+    () => tgApp.setBottomBarColor?.("#0b0a14"),
+  ]) {
+    try {
+      apply();
+    } catch {
+      // Older Telegram clients reject unsupported color methods
+    }
+  }
 }

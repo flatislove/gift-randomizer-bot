@@ -28,10 +28,10 @@ function formatOutcome(
   if (!chosenCase || !chosenCase.isOpened) {
     return `Кейс #${member.pickedCaseNumber}`;
   }
-  if (chosenCase.hasPrize && chosenCase.prizeTitle) {
-    return chosenCase.prizeDescription
-      ? `${chosenCase.prizeTitle} — ${chosenCase.prizeDescription}`
-      : chosenCase.prizeTitle;
+  if (chosenCase.hasPrize) {
+    const title = chosenCase.prizeTitle?.trim() || "Приз";
+    const description = chosenCase.prizeDescription?.trim();
+    return description ? `${title} — ${description}` : title;
   }
   return "Пусто";
 }
@@ -45,34 +45,42 @@ export function FinishedResultsPanel({
   );
 
   return (
-    <section className="panel results-panel">
+    <section className="panel results-panel" aria-label="Итоги розыгрыша">
       <h2 className="section-heading">Розыгрыш завершён — итоги участников</h2>
-      <ul className="results-list">
-        {participants.map((member) => {
-          const chosenCase =
-            member.pickedCaseNumber !== null
-              ? casesByNumber.get(member.pickedCaseNumber)
-              : undefined;
-          const isWin = Boolean(chosenCase?.isOpened && chosenCase.hasPrize);
+      {participants.length === 0 ? (
+        <p className="panel-note">Участников не было.</p>
+      ) : (
+        <ul className="results-list">
+          {participants.map((member) => {
+            const chosenCase =
+              member.pickedCaseNumber !== null
+                ? casesByNumber.get(member.pickedCaseNumber)
+                : undefined;
+            const isOpenedCase = Boolean(chosenCase?.isOpened);
+            const isWin = Boolean(isOpenedCase && chosenCase?.hasPrize);
+            const rowClass = isWin
+              ? "result-row result-win"
+              : isOpenedCase
+                ? "result-row result-empty"
+                : "result-row result-neutral";
+            const displayName = member.displayName.trim() || "Участник";
 
-          return (
-            <li
-              key={member.telegramId}
-              className={isWin ? "result-row result-win" : "result-row result-empty"}
-            >
-              <div className="result-person">
-                <strong>{member.displayName}</strong>
-                {member.pickedCaseNumber !== null && (
-                  <span className="result-case">Кейс #{member.pickedCaseNumber}</span>
-                )}
-              </div>
-              <span className="result-outcome">
-                {formatOutcome(member, casesByNumber)}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
+            return (
+              <li key={member.telegramId} className={rowClass}>
+                <div className="result-person">
+                  <strong>{displayName}</strong>
+                  {member.pickedCaseNumber !== null && (
+                    <span className="result-case">Кейс #{member.pickedCaseNumber}</span>
+                  )}
+                </div>
+                <span className="result-outcome">
+                  {formatOutcome(member, casesByNumber)}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

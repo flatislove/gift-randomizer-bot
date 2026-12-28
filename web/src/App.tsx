@@ -21,6 +21,7 @@ import {
 interface RoomState {
   roomId: string;
   hostName: string;
+  hostParticipates?: boolean;
   isOrganizer: boolean;
   isMember: boolean;
   maxParticipants: number;
@@ -40,12 +41,12 @@ const ROOM_UNAVAILABLE_MESSAGE = "Комната не найдена, либо �
 
 function formatRoomStatusBadge(status: RoomState["status"]): string {
   if (status === "lobby") {
-    return "Ожидание старта";
+    return "Розыгрыш · Ожидание старта";
   }
   if (status === "active") {
-    return "Идёт розыгрыш";
+    return "Розыгрыш · Идёт розыгрыш";
   }
-  return "Розыгрыш завершён";
+  return "Розыгрыш · Завершён";
 }
 
 export default function App() {
@@ -85,7 +86,7 @@ export default function App() {
           password: passwordValue,
         }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404 || response.status === 400) {
           markRoomUnavailable();
@@ -111,9 +112,7 @@ export default function App() {
         },
       });
       if (response.status === 404) {
-        if (room?.status !== "finished") {
-          markRoomUnavailable();
-        }
+        markRoomUnavailable();
         return false;
       }
       if (!response.ok) {
@@ -149,7 +148,7 @@ export default function App() {
       }
     }, 2000);
     return () => window.clearInterval(intervalId);
-  }, [mode, room?.roomId, room?.status]);
+  }, [mode, room?.roomId]);
 
   useEffect(() => {
     if (justOpenedCase === null) {
@@ -165,6 +164,7 @@ export default function App() {
     inviteMessage: string;
     maxParticipants: number;
     totalCases: number;
+    hostParticipates: boolean;
     queueMode: QueueMode;
     queueFirstX: number | null;
     prizes: PrizeDraft[];
@@ -179,12 +179,13 @@ export default function App() {
           invite_message: payload.inviteMessage,
           max_participants: payload.maxParticipants,
           total_cases: payload.totalCases,
+          host_participates: payload.hostParticipates,
           queue_mode: payload.queueMode,
           queue_first_x: payload.queueFirstX,
           prizes: payload.prizes,
         }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         setErrorText(data.detail || "Не удалось создать розыгрыш");
         return;
@@ -221,7 +222,7 @@ export default function App() {
           ordered_telegram_ids: updated.map((item) => item.telegramId),
         }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404) {
           markRoomUnavailable();
@@ -252,7 +253,7 @@ export default function App() {
           headers: buildHeaders(),
         }
       );
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404) {
           markRoomUnavailable();
@@ -280,7 +281,7 @@ export default function App() {
         method: "POST",
         headers: buildHeaders(),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404) {
           markRoomUnavailable();
@@ -308,7 +309,7 @@ export default function App() {
         method: "POST",
         headers: buildHeaders(),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404) {
           markRoomUnavailable();
@@ -337,7 +338,7 @@ export default function App() {
         headers: buildHeaders(),
         body: JSON.stringify({ case_number: caseNumber }),
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 404) {
           markRoomUnavailable();
@@ -363,13 +364,23 @@ export default function App() {
     return found ? found.displayName : "Участник";
   };
 
+  const hostParticipates = room?.hostParticipates !== false;
+
   return (
     <div className="screen-wrap dark-forced">
       <header className="header-bar">
         <h1 className="app-title">Gift Randomizer</h1>
       </header>
 
-      {errorText && <div className="error-box">{errorText}</div>}
+      {mode === "unavailable" && (
+        <section className="panel unavailable-panel">
+          <div className="error-box">{errorText || ROOM_UNAVAILABLE_MESSAGE}</div>
+        </section>
+      )}
+
+      {mode !== "unavailable" && errorText && (
+        <div className="error-box">{errorText}</div>
+      )}
 
       {mode === "create" && (
         <CreateRoomForm
@@ -387,7 +398,9 @@ export default function App() {
                 <span className="status-pill">{formatRoomStatusBadge(room.status)}</span>
               </div>
               <p className="panel-note">
-                Ведущий: {room.hostName} · Участников: {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
+                Ведущий: {room.hostName}
+                {!hostParticipates ? " (вне списка)" : ""} · Участников:{" "}
+                {room.participants.length} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
             </div>
 

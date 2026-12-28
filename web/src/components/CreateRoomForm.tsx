@@ -14,6 +14,7 @@ interface CreateRoomFormProps {
     inviteMessage: string;
     maxParticipants: number;
     totalCases: number;
+    hostParticipates: boolean;
     queueMode: QueueMode;
     queueFirstX: number | null;
     prizes: PrizeDraft[];
@@ -36,6 +37,7 @@ export function CreateRoomForm({
   const [inviteMessage, setInviteMessage] = useState<string>("");
   const [maxParticipants, setMaxParticipants] = useState<number>(4);
   const [totalCases, setTotalCases] = useState<number>(6);
+  const [hostParticipates, setHostParticipates] = useState<boolean>(true);
   const [queueMode, setQueueMode] = useState<QueueMode>("join_order");
   const [queueFirstX, setQueueFirstX] = useState<number>(2);
   const [prizeTitle, setPrizeTitle] = useState<string>("");
@@ -46,6 +48,13 @@ export function CreateRoomForm({
     setMaxParticipants(nextMax);
     if (queueFirstX > nextMax) {
       setQueueFirstX(nextMax);
+    }
+  };
+
+  const handleTotalCasesChange = (nextTotal: number) => {
+    setTotalCases(nextTotal);
+    if (maxParticipants > nextTotal) {
+      handleMaxParticipantsChange(nextTotal);
     }
   };
 
@@ -63,8 +72,8 @@ export function CreateRoomForm({
       return;
     }
     onValidationError("");
-    setPrizesList([
-      ...prizesList,
+    setPrizesList((prev) => [
+      ...prev,
       { title: cleanTitle, description: prizeDescription.trim() },
     ]);
     setPrizeTitle("");
@@ -72,7 +81,7 @@ export function CreateRoomForm({
   };
 
   const handleRemovePrize = (indexToRemove: number) => {
-    setPrizesList(prizesList.filter((_, idx) => idx !== indexToRemove));
+    setPrizesList((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
   const handleCreateClick = async () => {
@@ -93,6 +102,7 @@ export function CreateRoomForm({
       inviteMessage: inviteMessage.trim(),
       maxParticipants,
       totalCases,
+      hostParticipates,
       queueMode,
       queueFirstX: queueMode === "first_x" ? queueFirstX : null,
       prizes: prizesList,
@@ -108,6 +118,7 @@ export function CreateRoomForm({
         <textarea
           rows={3}
           value={inviteMessage}
+          disabled={loading}
           onChange={(e) => setInviteMessage(e.target.value)}
           placeholder="Напишите текст приглашения для участников..."
         />
@@ -121,6 +132,7 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={maxParticipants}
+            disabled={loading}
             onChange={(e) => handleMaxParticipantsChange(clampCount(e.target.value))}
           />
         </label>
@@ -132,9 +144,30 @@ export function CreateRoomForm({
             min={1}
             max={100}
             value={totalCases}
-            onChange={(e) => setTotalCases(clampCount(e.target.value))}
+            disabled={loading}
+            onChange={(e) => handleTotalCasesChange(clampCount(e.target.value))}
           />
         </label>
+      </div>
+
+      <div className="switch-row">
+        <div className="switch-copy">
+          <strong>Участие ведущего</strong>
+          <p className="panel-note">
+            Если выключено, ведущий не входит в список участников и не занимает слот из лимита.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={hostParticipates}
+          aria-label="Участие ведущего"
+          className={`toggle-slider ${hostParticipates ? "is-on" : ""}`}
+          disabled={loading}
+          onClick={() => setHostParticipates((prev) => !prev)}
+        >
+          <span className="toggle-thumb" />
+        </button>
       </div>
 
       <div className="two-col">
@@ -142,6 +175,7 @@ export function CreateRoomForm({
           <span>Режим очереди</span>
           <select
             value={queueMode}
+            disabled={loading}
             onChange={(e) => handleQueueModeChange(e.target.value as QueueMode)}
           >
             <option value="random">Рандом</option>
@@ -159,9 +193,11 @@ export function CreateRoomForm({
               min={1}
               max={maxParticipants}
               value={queueFirstX}
-              onChange={(e) =>
-                setQueueFirstX(Math.min(maxParticipants, clampCount(e.target.value)))
-              }
+              disabled={loading}
+              onChange={(e) => {
+                const clamped = clampCount(e.target.value);
+                setQueueFirstX(Math.min(maxParticipants, clamped));
+              }}
             />
           </label>
         )}
@@ -176,16 +212,23 @@ export function CreateRoomForm({
         <input
           type="text"
           value={prizeTitle}
+          disabled={loading}
           onChange={(e) => setPrizeTitle(e.target.value)}
           placeholder="Название подарка"
         />
         <textarea
           rows={2}
           value={prizeDescription}
+          disabled={loading}
           onChange={(e) => setPrizeDescription(e.target.value)}
           placeholder="Описание подарка"
         />
-        <button type="button" className="btn-secondary" onClick={handleAddPrize}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={loading}
+          onClick={handleAddPrize}
+        >
           Добавить подарок
         </button>
 
@@ -200,6 +243,7 @@ export function CreateRoomForm({
                 <button
                   type="button"
                   className="btn-mini"
+                  disabled={loading}
                   onClick={() => handleRemovePrize(idx)}
                 >
                   ✕
@@ -214,7 +258,7 @@ export function CreateRoomForm({
         type="button"
         className="btn-primary btn-participate btn-green"
         disabled={loading}
-        onClick={handleCreateClick}
+        onClick={() => void handleCreateClick()}
       >
         Создать розыгрыш
       </button>

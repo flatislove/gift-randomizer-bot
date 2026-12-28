@@ -68,6 +68,15 @@ body,
   color: #f4f1ff;
 }
 
+.unavailable-panel {
+  border-color: rgba(239, 68, 68, 0.45);
+  background-color: #191324;
+}
+
+.unavailable-panel .error-box {
+  margin: 0;
+}
+
 .form-stack {
   gap: 12px;
 }
@@ -97,6 +106,63 @@ body,
   gap: 6px;
   font-size: 13px;
   color: #e4dff7;
+}
+
+.switch-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: #0e0c1a;
+  border: 1px solid #2d2847;
+}
+
+.switch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  color: #e4dff7;
+}
+
+.toggle-slider {
+  position: relative;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #4c4375;
+  border-radius: 999px;
+  background-color: #2a2542;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.toggle-slider.is-on {
+  background-color: #16a34a;
+  border-color: #22c55e;
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+.toggle-slider.is-on .toggle-thumb {
+  transform: translateX(20px);
+}
+
+.toggle-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .two-col {
@@ -177,14 +243,19 @@ select {
   color: #ffffff;
 }
 
-.btn-participate {
-  background: linear-gradient(155deg, #22c55e 0%, #15803d 100%);
+.btn-create-hero,
+.btn-participate,
+.btn-green {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
   color: #ffffff;
-  box-shadow: 0 8px 20px rgba(22, 163, 74, 0.28);
+  border: 1px solid #22c55e;
+  box-shadow: 0 6px 20px rgba(22, 163, 74, 0.35);
 }
 
-.btn-participate:hover:not(:disabled) {
-  filter: brightness(1.08);
+.btn-create-hero:hover:not(:disabled),
+.btn-participate:hover:not(:disabled),
+.btn-green:hover:not(:disabled) {
+  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
 }
 
 .btn-secondary {
@@ -245,7 +316,9 @@ select {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   font-size: 15px;
+  margin-bottom: 4px;
 }
 
 .status-pill,
@@ -261,6 +334,7 @@ select {
   font-weight: 700;
   padding: 4px 10px;
   border-radius: 999px;
+  white-space: nowrap;
 }
 
 .status-pill,
@@ -345,6 +419,12 @@ select {
   background-color: rgba(239, 68, 68, 0.14);
   border: 1px solid rgba(248, 113, 113, 0.4);
   color: #fecaca;
+}
+
+.result-neutral {
+  background-color: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
 }
 
 .result-person {
@@ -614,19 +694,4 @@ select {
   padding: 10px 12px;
   border-radius: 12px;
   font-size: 13px;
-}
-
-.btn-create-hero,
-.btn-participate,
-.btn-green {
-  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
-  color: #ffffff;
-  border: 1px solid #22c55e;
-  box-shadow: 0 6px 20px rgba(22, 163, 74, 0.35);
-}
-
-.btn-create-hero:hover,
-.btn-participate:hover,
-.btn-green:hover {
-  background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
 }

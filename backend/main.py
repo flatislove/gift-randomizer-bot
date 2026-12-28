@@ -5,7 +5,7 @@ from aiogram.types import Update
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import BOT_USERNAME, PUBLIC_BASE_URL, WEB_DIST_DIR, WEBHOOK_SECRET, set_bot_username
@@ -34,9 +34,17 @@ class CreateRoomRequest(BaseModel):
     invite_message: str = Field(default="", max_length=1500)
     max_participants: int = Field(ge=1, le=100)
     total_cases: int = Field(ge=1, le=100)
+    host_participates: bool = True
     queue_mode: Literal["random", "custom", "join_order", "first_x"] = "join_order"
     queue_first_x: int | None = Field(default=None, ge=1, le=100)
     prizes: list[PrizeInput] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_queue_first_x(self) -> "CreateRoomRequest":
+        if self.queue_mode == "first_x" and self.queue_first_x is not None:
+            if self.queue_first_x > self.max_participants:
+                raise ValueError("queue_first_x cannot exceed max_participants")
+        return self
 
 
 class JoinRoomRequest(BaseModel):
@@ -65,6 +73,7 @@ async def lifespan(_: FastAPI):
             await bot.set_webhook(
                 url=f"{PUBLIC_BASE_URL}/webhook/telegram",
                 secret_token=WEBHOOK_SECRET,
+                drop_pending_updates=True,
             )
     try:
         yield
@@ -74,6 +83,11 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Gift Randomizer", lifespan=lifespan)
+
+
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"}
 
 
 @app.post("/webhook/telegram")
@@ -114,6 +128,7 @@ async def create_room(
         prizes=cleaned_prizes,
         queue_mode=body.queue_mode,
         queue_first_x=body.queue_first_x,
+        host_participates=body.host_participates,
     )
 
 
