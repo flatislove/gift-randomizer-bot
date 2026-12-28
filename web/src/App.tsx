@@ -21,6 +21,7 @@ import {
 interface RoomState {
   roomId: string;
   hostName: string;
+  hostUsername?: string | null;
   hostParticipates?: boolean;
   isOrganizer: boolean;
   isMember: boolean;
@@ -47,6 +48,18 @@ function formatRoomStatusBadge(status: RoomState["status"]): string {
     return "Розыгрыш · Идёт розыгрыш";
   }
   return "Розыгрыш · Завершён";
+}
+
+function formatHostDisplay(hostName: string, hostUsername?: string | null): string {
+  const cleanName = hostName.trim() || "Ведущий";
+  const cleanHandle = hostUsername?.trim().replace(/^@+/, "");
+  if (!cleanHandle) {
+    return cleanName;
+  }
+  if (cleanName.toLowerCase().includes(`@${cleanHandle.toLowerCase()}`)) {
+    return cleanName;
+  }
+  return `${cleanName} (@${cleanHandle})`;
 }
 
 export default function App() {
@@ -372,9 +385,12 @@ export default function App() {
   const hostParticipates = room?.hostParticipates !== false;
   const activeParticipantsCount = room
     ? room.participants.filter((item) =>
-        hostParticipates ? item.inActiveQueue !== false : !(item.isOrganizer && item.inActiveQueue === false) && item.inActiveQueue !== false,
+        hostParticipates
+          ? item.inActiveQueue !== false
+          : !(item.isOrganizer && item.inActiveQueue === false) && item.inActiveQueue !== false,
       ).length
     : 0;
+  const hostLabel = room ? formatHostDisplay(room.hostName, room.hostUsername) : "Ведущий";
 
   return (
     <div className="screen-wrap dark-forced">
@@ -408,7 +424,7 @@ export default function App() {
                 <span className="status-pill">{formatRoomStatusBadge(room.status)}</span>
               </div>
               <p className="panel-note">
-                Ведущий: {room.hostName}
+                Ведущий: {hostLabel}
                 {!hostParticipates ? " (вне списка)" : ""} · Участников:{" "}
                 {activeParticipantsCount} / {room.maxParticipants} · Кейсов: {room.totalCases}
               </p>
