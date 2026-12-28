@@ -90,11 +90,9 @@ def verify_telegram_init_data(
         logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(raw_pairs.keys()))
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
 
-    # 1) Проверка по сырым (percent-encoded) значениям
     raw_hmac = _calc_hmac_hex(BOT_TOKEN, raw_pairs)
     is_valid = hmac.compare_digest(raw_hmac, received_hash)
 
-    # 2) Fallback на декодированные значения (если клиент прислал уже unquoted строку)
     decoded_pairs = {k: urllib.parse.unquote(v) for k, v in raw_pairs.items()}
     decoded_hmac = ""
     if not is_valid:
@@ -103,9 +101,11 @@ def verify_telegram_init_data(
 
     if not is_valid:
         bot_id = BOT_TOKEN.split(":", 1)[0]
+        token_sha8 = hashlib.sha256(BOT_TOKEN.encode("utf-8")).hexdigest()[:8]
         logger.warning(
-            "INIT_DATA_401 | reason=bad_hash bot_id=%s got=%s raw=%s dec=%s auth_date=%s has_user=%s keys=%s",
+            "INIT_DATA_401 | reason=bad_hash bot_id=%s token_sha8=%s got=%s raw=%s dec=%s auth_date=%s has_user=%s keys=%s",
             bot_id,
+            token_sha8,
             received_hash[:10],
             raw_hmac[:10],
             decoded_hmac[:10],
