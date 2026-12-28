@@ -95,7 +95,8 @@ def verify_telegram_init_data(
     is_valid = hmac.compare_digest(raw_hmac, received_hash)
 
     # 2) Fallback на декодированные значения (если клиент прислал уже unquoted строку)
-    decoded_pairs = {k: urllib.parse.unquote_plus(v) for k, v in raw_pairs.items()}
+    decoded_pairs = {k: urllib.parse.unquote(v) for k, v in raw_pairs.items()}
+    decoded_hmac = ""
     if not is_valid:
         decoded_hmac = _calc_hmac_hex(BOT_TOKEN, decoded_pairs)
         is_valid = hmac.compare_digest(decoded_hmac, received_hash)
@@ -103,9 +104,11 @@ def verify_telegram_init_data(
     if not is_valid:
         bot_id = BOT_TOKEN.split(":", 1)[0]
         logger.warning(
-            "INIT_DATA_401 | reason=bad_hash bot_id=%s hash_len=%s auth_date=%s has_user=%s keys=%s",
+            "INIT_DATA_401 | reason=bad_hash bot_id=%s got=%s raw=%s dec=%s auth_date=%s has_user=%s keys=%s",
             bot_id,
-            len(received_hash),
+            received_hash[:10],
+            raw_hmac[:10],
+            decoded_hmac[:10],
             decoded_pairs.get("auth_date"),
             "user" in decoded_pairs,
             sorted(decoded_pairs.keys()),
