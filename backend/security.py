@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import string
 import time
@@ -17,6 +18,8 @@ from backend.config import (
     PASSWORD_SALT,
     WEBAPP_SHORT_NAME,
 )
+
+logger = logging.getLogger("gift_randomizer.security")
 
 
 def hash_password(password: str) -> str:
@@ -63,6 +66,7 @@ def verify_telegram_init_data(
     max_age_seconds: int = MAX_INIT_DATA_AGE_SECONDS,
 ) -> dict[str, Any]:
     if not init_data:
+        logger.warning("INIT_DATA_401 | reason=missing_header")
         raise HTTPException(status_code=401, detail="Откройте приложение в Telegram (нет initData)")
     if not BOT_TOKEN:
         raise HTTPException(status_code=500, detail="BOT_TOKEN не настроен")
@@ -73,6 +77,7 @@ def verify_telegram_init_data(
     received_hash = parsed.pop("hash", None)
     parsed.pop("signature", None)
     if not received_hash:
+        logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(parsed.keys()))
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
 
     data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
@@ -80,6 +85,14 @@ def verify_telegram_init_data(
     calculated_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(calculated_hash, received_hash):
+        auth_date_dbg = parsed.get("auth_date")
+        has_user_dbg = "user" in parsed
+        logger.warning(
+            "INIT_DATA_401 | reason=bad_hash auth_date=%s has_user=%s keys=%s",
+            auth_date_dbg,
+            has_user_dbg,
+            sorted(parsed.keys()),
+        )
         raise HTTPException(status_code=401, detail="Неверная подпись Telegram initData")
 
     auth_date_raw = parsed.get("auth_date")
@@ -87,15 +100,27 @@ def verify_telegram_init_data(
         try:
             auth_date = int(auth_date_raw)
         except ValueError as exc:
+            logger.warning("INIT_DATA_401 | reason=invalid_auth_date raw=%r", auth_date_raw)
             raise HTTPException(status_code=401, detail="Некорректный auth_date в initData") from exc
         now = int(time.time())
         if auth_date > now + 300:
+            logger.warning(
+                "INIT_DATA_401 | reason=future_auth_date auth_date=%s now=%s",
+                auth_date,
+                now,
+            )
             raise HTTPException(status_code=401, detail="Некорректное время auth_date в initData")
         if now - auth_date > max_age_seconds:
+            logger.warning(
+                "INIT_DATA_401 | reason=expired_auth_date age=%s max_age=%s",
+                now - auth_date,
+                max_age_seconds,
+            )
             raise HTTPException(status_code=401, detail="Сессия initData устарела, перезапустите приложение")
 
     user_raw = parsed.get("user")
     if not user_raw:
+        logger.warning("INIT_DATA_401 | reason=missing_user")
         raise HTTPException(status_code=401, detail="В initData отсутствуют данные пользователя")
 
     try:
@@ -104,6 +129,7 @@ def verify_telegram_init_data(
             raise ValueError("Missing user id")
         telegram_id = int(user["id"])
     except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        logger.warning("INIT_DATA_401 | reason=bad_user err=%r", exc)
         raise HTTPException(status_code=401, detail="Некорректные данные пользователя в initData") from exc
 
     username = (user.get("username") or "").strip()

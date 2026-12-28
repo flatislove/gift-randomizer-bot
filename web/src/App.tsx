@@ -115,6 +115,11 @@ export default function App() {
         markRoomUnavailable();
         return false;
       }
+      if (response.status === 401) {
+        const data = await response.json().catch(() => ({}));
+        setErrorText(data.detail || "Сессия initData устарела, перезапустите приложение");
+        return false;
+      }
       if (!response.ok) {
         return true;
       }
