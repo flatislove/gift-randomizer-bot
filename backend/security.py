@@ -76,7 +76,7 @@ def verify_telegram_init_data(
     )
     received_hash = parsed.pop("hash", None)
     parsed.pop("signature", None)
-    if not received_hash:
+    if not received_hash or not isinstance(received_hash, str):
         logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(parsed.keys()))
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
 
@@ -85,12 +85,13 @@ def verify_telegram_init_data(
     calculated_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
 
     if not hmac.compare_digest(calculated_hash, received_hash):
-        auth_date_dbg = parsed.get("auth_date")
-        has_user_dbg = "user" in parsed
+        bot_id = BOT_TOKEN.split(":", 1)[0]
         logger.warning(
-            "INIT_DATA_401 | reason=bad_hash auth_date=%s has_user=%s keys=%s",
-            auth_date_dbg,
-            has_user_dbg,
+            "INIT_DATA_401 | reason=bad_hash bot_id=%s hash_len=%s auth_date=%s has_user=%s keys=%s",
+            bot_id,
+            len(received_hash),
+            parsed.get("auth_date"),
+            "user" in parsed,
             sorted(parsed.keys()),
         )
         raise HTTPException(status_code=401, detail="Неверная подпись Telegram initData")
