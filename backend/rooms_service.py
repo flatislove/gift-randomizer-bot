@@ -1,5 +1,6 @@
 import logging
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -16,6 +17,30 @@ logger = logging.getLogger("gift_randomizer.rooms")
 
 ALLOWED_QUEUE_MODES = {"random", "custom", "join_order", "first_x"}
 STALE_ROOM_TTL = timedelta(days=STALE_ROOM_DAYS)
+_HANDLE_RE = re.compile(r"@([A-Za-z0-9_]{3,})")
+
+
+def _normalize_username(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip().lstrip("@")
+    return cleaned or None
+
+
+def _extract_host_username(room: Room, host_participant: RoomParticipant | None) -> str | None:
+    for attr in ("creator_username", "host_username", "organizer_username"):
+        val = _normalize_username(getattr(room, attr, None))
+        if val:
+            return val
+    if host_participant:
+        for attr in ("username", "telegram_username"):
+            val = _normalize_username(getattr(host_participant, attr, None))
+            if val:
+                return val
+        match = _HANDLE_RE.search(host_participant.display_name or "")
+        if match:
+            return match.group(1)
+    return None
 
 
 async def _load_room_bundle(
@@ -89,6 +114,7 @@ def serialize_room(
         None,
     )
     host_name = host_participant.display_name if host_participant else "Ведущий"
+    host_username = _extract_host_username(room, host_participant)
 
     eligible_items = [item for item in queue_items if item["inActiveQueue"]]
     current_player = (
@@ -135,6 +161,7 @@ def serialize_room(
     return {
         "roomId": room.id,
         "hostName": host_name,
+        "hostUsername": host_username,
         "hostParticipates": host_participates,
         "isOrganizer": room.creator_telegram_id == viewer_telegram_id,
         "isMember": is_member,
@@ -223,6 +250,7 @@ async def create_room_service(
     queue_mode: str = "join_order",
     queue_first_x: int | None = None,
     host_participates: bool = True,
+    organizer_username: str | None = None,
 ) -> dict[str, Any]:
     normalized_mode = (queue_mode or "join_order").strip().lower()
     if normalized_mode not in ALLOWED_QUEUE_MODES:
@@ -251,6 +279,7 @@ async def create_room_service(
         room_code = generate_room_code()
 
     generated_password = generate_secret_password()
+    clean_username = _normalize_username(organizer_username)
 
     room_kwargs: dict[str, Any] = {
         "id": room_code,
@@ -267,19 +296,27 @@ async def create_room_service(
         room_kwargs["queue_mode"] = normalized_mode
     if hasattr(Room, "queue_first_x"):
         room_kwargs["queue_first_x"] = normalized_first_x
+    if clean_username:
+        for attr in ("creator_username", "host_username", "organizer_username"):
+            if hasattr(Room, attr):
+                room_kwargs[attr] = clean_username
 
     room = Room(**room_kwargs)
     session.add(room)
 
     if host_participates:
-        organizer_participant = RoomParticipant(
-            room_id=room_code,
-            telegram_id=organizer_id,
-            display_name=organizer_name,
-            queue_order=0,
-            picked_case_number=None,
-        )
-        session.add(organizer_participant)
+        organizer_kwargs: dict[str, Any] = {
+            "room_id": room_code,
+            "telegram_id": organizer_id,
+            "display_name": organizer_name,
+            "queue_order": 0,
+            "picked_case_number": None,
+        }
+        if clean_username:
+            for attr in ("username", "telegram_username"):
+                if hasattr(RoomParticipant, attr):
+                    organizer_kwargs[attr] = clean_username
+        session.add(RoomParticipant(**organizer_kwargs))
 
     slots: list[dict[str, Any] | None] = list(prizes) + [None] * (total_cases - len(prizes))
     random.shuffle(slots)
@@ -324,6 +361,7 @@ async def join_room_service(
     display_name: str,
     raw_room_code: str,
     password: str,
+    username: str | None = None,
 ) -> dict[str, Any]:
     room_code = raw_room_code.strip().upper()
 
@@ -333,6 +371,12 @@ async def join_room_service(
         raise HTTPException(status_code=404, detail="Комната не найдена")
     if not verify_password(password, room.password_hash):
         raise HTTPException(status_code=403, detail="Неверный доступ к комнате")
+
+    clean_username = _normalize_username(username)
+    if telegram_id == room.creator_telegram_id and clean_username:
+        for attr in ("creator_username", "host_username", "organizer_username"):
+            if hasattr(Room, attr):
+                setattr(room, attr, clean_username)
 
     participants_res = await session.execute(
         select(RoomParticipant)
@@ -345,22 +389,33 @@ async def join_room_service(
     is_host_non_playing = telegram_id == room.creator_telegram_id and not host_participates
 
     already_in = any(p.telegram_id == telegram_id for p in participants)
-    if not already_in and not is_host_non_playing:
+    if already_in and clean_username:
+        existing_member = next(p for p in participants if p.telegram_id == telegram_id)
+        for attr in ("username", "telegram_username"):
+            if hasattr(existing_member, attr):
+                setattr(existing_member, attr, clean_username)
+        await session.commit()
+    elif not already_in and not is_host_non_playing:
         if room.status != "lobby":
             raise HTTPException(status_code=400, detail="Розыгрыш уже начат или завершён")
         if len(participants) >= room.max_participants:
             raise HTTPException(status_code=400, detail="Достигнут лимит участников в комнате")
 
         next_order = max((p.queue_order for p in participants), default=-1) + 1
-        session.add(
-            RoomParticipant(
-                room_id=room_code,
-                telegram_id=telegram_id,
-                display_name=display_name,
-                queue_order=next_order,
-                picked_case_number=None,
-            )
-        )
+        member_kwargs: dict[str, Any] = {
+            "room_id": room_code,
+            "telegram_id": telegram_id,
+            "display_name": display_name,
+            "queue_order": next_order,
+            "picked_case_number": None,
+        }
+        if clean_username:
+            for attr in ("username", "telegram_username"):
+                if hasattr(RoomParticipant, attr):
+                    member_kwargs[attr] = clean_username
+        session.add(RoomParticipant(**member_kwargs))
+        await session.commit()
+    elif telegram_id == room.creator_telegram_id and clean_username:
         await session.commit()
 
     loaded_room, participants, cases = await _load_room_bundle(session, room_code)

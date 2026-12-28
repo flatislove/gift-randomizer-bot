@@ -104,7 +104,7 @@ export function CasesMatrix({
 
             {!caseItem.isOpened ? (
               <div className="slot-closed-content slot-closed-compact">
-                <span className="slot-question" aria-hidden="true">
+                <span className="slot-question slot-question-lg" aria-hidden="true">
                   ?
                 </span>
               </div>

@@ -50,9 +50,27 @@ function formatRoomStatusBadge(status: RoomState["status"]): string {
   return "Розыгрыш · Завершён";
 }
 
-function formatHostDisplay(hostName: string, hostUsername?: string | null): string {
+function extractHandleFromParticipants(
+  participants: QueueParticipantItem[],
+): string | null {
+  const organizer = participants.find((item) => item.isOrganizer);
+  if (!organizer) {
+    return null;
+  }
+  const match = organizer.displayName.match(/@([A-Za-z0-9_]{3,})/);
+  return match ? match[1] : null;
+}
+
+function formatHostDisplay(
+  hostName: string,
+  hostUsername?: string | null,
+  participants: QueueParticipantItem[] = [],
+): string {
   const cleanName = hostName.trim() || "Ведущий";
-  const cleanHandle = hostUsername?.trim().replace(/^@+/, "");
+  const cleanHandle =
+    hostUsername?.trim().replace(/^@+/, "") ||
+    extractHandleFromParticipants(participants);
+
   if (!cleanHandle) {
     return cleanName;
   }
@@ -69,13 +87,21 @@ export default function App() {
   const [loading, setLoading] = useState<boolean>(false);
   const [justOpenedCase, setJustOpenedCase] = useState<number | null>(null);
   const autoJoinAttemptedRef = useRef<boolean>(false);
+  const activeRoomIdRef = useRef<string | null>(null);
 
   const buildHeaders = (): Record<string, string> => ({
     "Content-Type": "application/json",
     "X-Telegram-Init-Data": getTelegramInitData(),
   });
 
+  const applyRoomState = (nextRoom: RoomState) => {
+    activeRoomIdRef.current = nextRoom.roomId;
+    setRoom(nextRoom);
+    setMode("room");
+  };
+
   const markRoomUnavailable = () => {
+    activeRoomIdRef.current = null;
     setRoom(null);
     setMode("unavailable");
     setErrorText(ROOM_UNAVAILABLE_MESSAGE);
@@ -108,8 +134,7 @@ export default function App() {
         }
         return;
       }
-      setRoom(data);
-      setMode("room");
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка сети при входе в комнату");
     } finally {
@@ -124,6 +149,9 @@ export default function App() {
           "X-Telegram-Init-Data": getTelegramInitData(),
         },
       });
+      if (activeRoomIdRef.current !== targetRoomId) {
+        return false;
+      }
       if (response.status === 404) {
         markRoomUnavailable();
         return false;
@@ -137,8 +165,11 @@ export default function App() {
         return true;
       }
       const data: RoomState = await response.json();
+      if (activeRoomIdRef.current !== targetRoomId) {
+        return false;
+      }
       setRoom(data);
-      return true;
+      return data.status !== "finished";
     } catch {
       return true;
     }
@@ -156,17 +187,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (mode !== "room" || !room?.roomId) {
+    if (mode !== "room" || !room?.roomId || room.status === "finished") {
       return;
     }
+    const targetRoomId = room.roomId;
     const intervalId = window.setInterval(async () => {
-      const exists = await refreshRoom(room.roomId);
-      if (!exists) {
+      const shouldContinue = await refreshRoom(targetRoomId);
+      if (!shouldContinue) {
         window.clearInterval(intervalId);
       }
     }, 2000);
     return () => window.clearInterval(intervalId);
-  }, [mode, room?.roomId]);
+  }, [mode, room?.roomId, room?.status]);
 
   useEffect(() => {
     if (justOpenedCase === null) {
@@ -249,7 +281,7 @@ export default function App() {
         }
         return;
       }
-      setRoom(data);
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка при сохранении очереди");
     } finally {
@@ -269,7 +301,7 @@ export default function App() {
         {
           method: "DELETE",
           headers: buildHeaders(),
-        }
+        },
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
@@ -280,7 +312,7 @@ export default function App() {
         }
         return;
       }
-      setRoom(data);
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка при исключении участника");
     } finally {
@@ -308,7 +340,7 @@ export default function App() {
         }
         return;
       }
-      setRoom(data);
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка при запуске розыгрыша");
     } finally {
@@ -336,7 +368,7 @@ export default function App() {
         }
         return;
       }
-      setRoom(data);
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка при завершении розыгрыша");
     } finally {
@@ -366,7 +398,7 @@ export default function App() {
         return;
       }
       setJustOpenedCase(caseNumber);
-      setRoom(data);
+      applyRoomState(data);
     } catch {
       setErrorText("Ошибка при открытии кейса");
     } finally {
@@ -387,10 +419,13 @@ export default function App() {
     ? room.participants.filter((item) =>
         hostParticipates
           ? item.inActiveQueue !== false
-          : !(item.isOrganizer && item.inActiveQueue === false) && item.inActiveQueue !== false,
+          : !(item.isOrganizer && item.inActiveQueue === false) &&
+            item.inActiveQueue !== false,
       ).length
     : 0;
-  const hostLabel = room ? formatHostDisplay(room.hostName, room.hostUsername) : "Ведущий";
+  const hostLabel = room
+    ? formatHostDisplay(room.hostName, room.hostUsername, room.participants)
+    : "Ведущий";
 
   return (
     <div className="screen-wrap dark-forced">
