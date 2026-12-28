@@ -85,7 +85,6 @@ def verify_telegram_init_data(
         raw_pairs[key] = val
 
     received_hash = raw_pairs.pop("hash", None)
-    raw_pairs.pop("signature", None)
     if not received_hash:
         logger.warning("INIT_DATA_401 | reason=missing_hash keys=%s", sorted(raw_pairs.keys()))
         raise HTTPException(status_code=401, detail="Отсутствует подпись hash в initData")
@@ -101,11 +100,9 @@ def verify_telegram_init_data(
 
     if not is_valid:
         bot_id = BOT_TOKEN.split(":", 1)[0]
-        token_sha8 = hashlib.sha256(BOT_TOKEN.encode("utf-8")).hexdigest()[:8]
         logger.warning(
-            "INIT_DATA_401 | reason=bad_hash bot_id=%s token_sha8=%s got=%s raw=%s dec=%s auth_date=%s has_user=%s keys=%s",
+            "INIT_DATA_401 | reason=bad_hash bot_id=%s got=%s raw=%s dec=%s auth_date=%s has_user=%s keys=%s",
             bot_id,
-            token_sha8,
             received_hash[:10],
             raw_hmac[:10],
             decoded_hmac[:10],
