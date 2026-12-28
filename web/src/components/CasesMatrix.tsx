@@ -104,8 +104,8 @@ export function CasesMatrix({
 
             {!caseItem.isOpened ? (
               <div className="slot-closed-content slot-closed-compact">
-                <span className="slot-closed-title">
-                  {canOpenThis ? "Выбрать" : canPick ? "Ждёт" : "Закрыто"}
+                <span className="slot-question" aria-hidden="true">
+                  ?
                 </span>
               </div>
             ) : (
