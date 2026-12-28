@@ -430,7 +430,6 @@ export default function App() {
   return (
     <div className="screen-wrap dark-forced">
       <header className="header-bar">
-        <h1 className="app-title">Gift Randomizer</h1>
       </header>
 
       {mode === "unavailable" && (
